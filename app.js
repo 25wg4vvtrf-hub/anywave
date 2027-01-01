@@ -8,6 +8,7 @@ import { readFiles, readText } from './lib/files.js';
 import { platforms } from './platforms.js';
 import * as C from './lib/catalog.js';
 import * as app from './lib/install.js';
+import { PACKS } from './lib/packs.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -318,21 +319,27 @@ async function artist(a) {
   S.songsBy(a.name).then((l) => run === asked && songs.replaceChildren(l.length ? el('section', {}, el('h2', {}, 'Top songs'), rows(l)) : PREVIEW ? listenAt({ title: a.name, artist: '' }) : '')).catch((e) => songs.replaceChildren(el('p', { class: 'note' }, say(e))));
   S.related(a.name).then((l) => l.length && like.replaceChildren(faces('People also play', l))).catch(() => {});
 }
+// One row with the person's own music. Everything else of theirs is a tap away in My music.
 function drawLists() {
   const box = $('#lists'); if (!box) return;
-  const l = allLists(), own = l.filter((x) => !x.auto), auto = l.filter((x) => x.auto && (x.name !== 'Everything else' || l.length < 3)), songs = Object.keys(me.songs).length;
-  // The person's own first, then the biggest genres, then what came from other apps.
-  const front = [...own.filter((x) => !x.from || x.src).slice(0, 6), ...auto.slice(0, 8), ...own.filter((x) => x.from && !x.src).slice(0, 6)].slice(0, 12);
-  box.replaceChildren(heading('Your playlists', front.length ? '#library' : ''), el('p', { class: 'note', id: 'sorting', role: 'status' }, sortNote), ...Object.keys(me.asked || {}).filter((x) => P.has(x) && !me.connected[x]).map((x) => el('p', { class: 'waiting' }, `Did the email from ${x === 'youtube' ? 'Google' : P.get(x).name} arrive?`, el('a', { class: 'btn quiet', href: `#add-${x}` }, 'Add the file'))),
-    front.length ? el('div', { class: 'plists' }, front.map(listTile)) : el('div', { class: 'start' }, el('p', {}, songs ? 'Add a few more songs and your playlists start here.' : 'Bring in the music you already have. Anywave sorts it into playlists by genre and they show up here.'),
-      el('div', { class: 'two' }, el('a', { class: 'btn', href: '#connect' }, 'Add my music'), goBtn('Pick artists I like', () => intro('taste', true), true))));
+  const all = allLists(), own = all.filter((x) => !x.auto), auto = all.filter((x) => x.auto && x.name !== 'Everything else' && x.songs.length > 3);
+  const fav = DB.favorites(me), recent = me.recent.map((x) => me.songs[x.id]).filter(Boolean);
+  const tiles = [fav.length ? { id: 'favorites', name: 'Favorites', songs: fav } : null, recent.length > 2 ? { id: 'mix-recent', name: 'Played lately', songs: recent, auto: true } : null, ...own.slice(0, 8), ...auto.slice(0, 6)].filter(Boolean);
+  const waits = Object.keys(me.asked || {}).filter((x) => P.has(x) && !me.connected[x]); box.hidden = !tiles.length && !waits.length && !sortNote;
+  box.replaceChildren(heading('My music', '#library'), el('p', { class: 'note', id: 'sorting', role: 'status' }, sortNote), ...waits.map((x) => el('p', { class: 'waiting' }, `Did the email from ${x === 'youtube' ? 'Google' : P.get(x).name} arrive?`, el('a', { class: 'btn quiet', href: `#add-${x}` }, 'Add the file'))),
+    el('div', { class: 'shelf lists' }, tiles.map(listTile)));
 }
 // The starter music. kinds: Pop, Country, Kids and so on, each with artists whose full songs play right away.
 const kinds = await C.load().catch(() => []);
 const liked = () => me.faves.filter((f) => f.type === 'genre').map((f) => kinds.find((k) => k.name === f.name)).filter(Boolean), people = () => me.faves.filter((f) => f.type === 'artist');
 const moods = new Map(), extra = new Map();
 const mineFrom = () => { const a = people().map((f) => C.artistIn(f.name) || extra.get(f.name.toLowerCase())).filter((x) => x?.tracks.length); return a.length > 2 ? a : [...new Set([...a, ...(liked().length ? liked() : kinds.slice(0, 6)).flatMap((k) => k.artists.slice(0, a.length ? 4 : 8))])]; };
+// The kinds of music to suggest from: the ones picked, else the ones the picked artists belong to, else a bit of everything.
+const ours = () => { const l = liked(); if (l.length) return l; const g = new Set(people().map((f) => C.artistIn(f.name)?.genre)), k = kinds.filter((x) => g.has(x.id)); return k.length ? k : kinds.slice(0, 6); };
+const ERA = { 'mix-new': ['new', 'Newer hits'], 'mix-old': ['old', 'Older hits'] };
 function moodList(id, fresh) {
+  if (id === 'mix-recent') return { id, name: 'Played lately', auto: true, songs: me.recent.map((x) => me.songs[x.id]).filter(Boolean) };
+  if (ERA[id]) { const of = ours(), key = of.map((k) => k.id).join(); if (moods.get(id)?.key !== key) moods.set(id, { id, key, name: ERA[id][1], auto: true, mood: true, songs: C.hits(of, ERA[id][0]) }); return moods.get(id); }
   const k = kinds.find((x) => `mix-${x.id}` === id); if (!k && id !== 'mix-mine') return null;
   if (fresh || !moods.has(id)) moods.set(id, { id, name: k ? k.name : 'My mix', auto: true, mood: true, songs: C.mixOf(k ? k.artists : mineFrom()) });
   return moods.get(id);
@@ -346,30 +353,46 @@ async function share() {
   const url = location.origin + location.pathname, d = { title: 'Anywave', text: 'Pick what you like and it plays music. Free, nothing to install.', url };
   try { if (navigator.share) return await navigator.share(d); await navigator.clipboard.writeText(url); toast('Link copied. Paste it in a message.'); } catch (e) { if (e.name !== 'AbortError') pop(el('h2', {}, 'Send this link'), el('p', {}, url)); }
 }
+// Today's charts are read once per visit, in the background, and join the newer hits the next time they are shown.
+const charts = new Set();
+async function readCharts() {
+  for (const k of ours().filter((x) => x.chart && !charts.has(x.id)).slice(0, 3)) {
+    charts.add(k.id); const l = await S.newest(k.chart).catch(() => []), into = moods.get('mix-new'); if (!into) return;
+    const ids = new Set(ours().map((x) => x.id)), add = l.filter((t) => ids.has(C.artistIn(t.artist)?.genre || k.id) && !into.songs.some((x) => x.id === t.id)); add.forEach((t, i) => into.songs.splice(8 + i * 3, 0, t));
+  }
+}
+let meet = null;
+// New to this person: not picked, saved or played. Stays the same during a visit, unless they ask for others.
+function newArtists(again) {
+  const of = ours(), key = of.map((k) => k.id).join(), met = new Set([...people().map((f) => f.name), ...Object.values(me.songs).map((t) => t.artist)].map((n) => n.toLowerCase()));
+  if (again || meet?.key !== key) meet = { key, list: C.others(of, (n) => met.has(n.toLowerCase())) };
+  return meet.list.filter((a) => !met.has(a.name.toLowerCase())).slice(0, 12);
+}
+function drawNew(again) {
+  const l = newArtists(again), box = $('#meet'); if (!box) return; box.hidden = l.length < 2;
+  box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'New artists'), el('button', { class: 'more', onclick: () => drawNew(true) }, 'Show others')), el('div', { class: 'shelf' }, l.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(a), el('b', {}, a.name), el('small', {}, kinds.find((k) => k.id === a.genre)?.name)))));
+}
+const hitShelf = (l) => (l.songs.length > 3 ? el('section', {}, heading(l.name, `#${l.id}`), el('div', { class: 'shelf' }, l.songs.slice(0, 12).map((t) => el('button', { class: 'tile', onclick: () => play(t, l.songs) }, cover(t), el('b', {}, t.title), el('small', {}, l.id === 'mix-new' && t.year ? `${t.artist}, ${t.year}` : t.artist))))) : null);
 async function home() {
-  const fav = DB.favorites(me), recent = me.recent.map((r) => me.songs[r.id]).filter(Boolean), l = moodList('mix-mine'), heads = mineFrom().filter((a) => shown(a.art)).slice(0, 5);
-  const order = [...liked(), ...kinds.filter((k) => !liked().includes(k))], mine = people(), lists = allLists().filter((x) => !x.auto || x.songs.length > 3);
-  view(
+  const l = moodList('mix-mine'), heads = mineFrom().filter((a) => shown(a.art)).slice(0, 5), order = [...liked(), ...kinds.filter((k) => !liked().includes(k))], eras = kinds.length ? ['mix-new', 'mix-old'].map((x) => hitShelf(moodList(x))) : [];
+  // Few rows, one line each. What is the person's own sits above the suggestions once they have some.
+  const air = me.stations.length ? shelf('My radio stations', me.stations, '#radio') : null, radioFirst = air && !me.faves.length;
+  view(radioFirst ? air : null,
     l?.songs.length ? el('button', { class: 'hero', onclick: () => start('mix-mine') }, el('span', { class: 'heads', 'aria-hidden': 'true' }, heads.map((a) => picture(a.art, a))), el('span', { class: 'say' }, el('b', {}, 'Play my music'), el('small', {}, `${heads.slice(0, 3).map((a) => a.name).join(', ')} and more`)), el('i', { 'aria-hidden': 'true' }, icon(PLAY))) : null,
-    order.length ? el('section', {}, el('h2', {}, 'Or tap a kind of music'), el('div', { class: 'kinds' }, order.map((k) => kindTile(k, () => start(`mix-${k.id}`))))) : null,
-    recent.length > 2 ? shelf('Play again', recent.slice(0, 20)) : null,
-    mine.length ? el('section', {}, el('div', { class: 'head' }, el('h2', {}, 'My artists'), el('button', { class: 'more', onclick: () => intro('people', true) }, 'Change')), el('div', { class: 'shelf' }, mine.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(C.artistIn(a.name) || a), el('b', {}, a.name))))) : null,
-    lists.length || Object.keys(me.asked || {}).length ? el('section', { id: 'lists' }) : null,
-    fav.length ? el('section', { class: 'favs' }, el('div', {}, el('h2', {}, 'Favorites'), el('p', {}, many(fav.length, 'song')), playButtons(fav), fav.length > 6 ? el('a', { href: '#favorites' }, 'See all') : null), rows(fav.slice(0, 6))) : null,
-    me.stations.length ? shelf('My radio stations', me.stations, '#radio') : null,
-    el('section', { class: 'cards' },
-      canInstall() ? el('button', { class: 'card hot', onclick: getApp }, icon('M4 5h16v11H4zM9 20h6M12 7.500v6M9.500 11l2.500 2.500 2.500-2.500'), el('b', {}, 'Get the app'), el('small', {}, `Keep Anywave on your ${app.device().name}`)) : null,
-      me.stations.length ? null : el('a', { class: 'card', href: '#radio' }, icon(WAVES), el('b', {}, 'Live radio'), el('small', {}, 'Find the station you always listen to')),
-      el('a', { class: 'card', href: '#connect' }, icon(PLUS), el('b', {}, 'Add my own music'), el('small', {}, 'From SoundCloud, Spotify, Pandora and others')),
-      PREVIEW ? null : el('button', { class: 'card', onclick: share }, icon('M12 15V4M8 7.500 12 3.500l4 4M5 12v8h14v-8'), el('b', {}, 'Send to family'), el('small', {}, 'They tap the link and pick their own music'))));
-  drawLists();
+    radioFirst ? null : air,
+    el('section', { id: 'lists' }), ...eras,
+    eras.some(Boolean) || !l?.songs.length ? null : shelf('Songs you might like', l.songs.slice(0, 12)),
+    el('section', { id: 'meet' }),
+    order.length ? el('section', {}, el('h2', {}, 'Play a kind of music'), el('div', { class: 'shelf kindrow' }, order.map((k) => kindTile(k, () => start(`mix-${k.id}`))))) : null,
+    PREVIEW ? null : el('div', { class: 'foot' }, canInstall() ? el('button', { class: 'btn', onclick: getApp }, 'Get the app') : null, el('button', { class: 'btn quiet', onclick: share }, 'Send to family')));
+  drawLists(); drawNew(); if (!PREVIEW) setTimeout(readCharts, 5000);
 }
 
 /* ---------- radio ---------- */
 async function radio() {
   const country = (navigator.language.split('-')[1] || '').slice(0, 2), run = asked, box = el('div');
   const finder = stationFinder(box);
-  view(me.stations.length ? el('section', {}, el('h2', {}, 'Your stations'), rows(me.stations)) : null, el('section', {}, el('h2', {}, 'Find a station'), finder.form, el('div', { class: 'chips' }, ['news', 'talk', 'sports', 'country', 'classic rock', 'oldies', 'gospel', 'hip hop', 'jazz', 'latin', 'classical', 'christian'].map((k) => el('button', { class: 'chip', onclick: () => finder.kind(k, country) }, k[0].toUpperCase() + k.slice(1)))), finder.note), box);
+  view(me.stations.length ? el('section', {}, el('h2', {}, 'Your stations'), rows(me.stations)) : null, el('section', {}, el('h2', {}, 'Find a station'), finder.form, el('div', { class: 'chips' }, ['news', 'talk', 'sports', 'country', 'classic rock', 'oldies', 'gospel', 'hip hop', 'jazz', 'latin', 'classical', 'christian'].map((k) => el('button', { class: 'chip', onclick: () => finder.kind(k, country) }, k[0].toUpperCase() + k.slice(1))), Object.values(PACKS).map((p) => el('button', { class: 'chip', onclick: () => finder.show(p.name, p.stations) }, p.name))), finder.note), box);
   try { const l = await S.stations({ country }); if (run === asked && !box.childNodes.length) finder.show(country ? 'Popular in your country' : 'Popular stations', l); } catch { if (run === asked) finder.note.textContent = NO_RADIO; }
 }
 const NO_RADIO = 'The station list did not answer. Try again in a moment.';
@@ -394,7 +417,7 @@ function stationFinder(box, max = 40) {
 /* ---------- library ---------- */
 let tab = 'Playlists';
 function library() {
-  const sets = { Playlists: allLists(), Songs: Object.values(me.songs).filter((s) => s.from.length || s.liked || s.plays), 'Your sound': null };
+  const sets = { Playlists: allLists(), Songs: Object.values(me.songs).filter((s) => s.from.length || s.liked || s.plays), Artists: people(), 'Your sound': null };
   const box = el('div');
   view(el('div', { class: 'tabs' }, Object.entries(sets).map(([k, v]) => el('button', { 'aria-pressed': String(k === tab), onclick: () => { tab = k; library(); } }, `${k} ${v?.length || ''}`))), box);
   if (tab === 'Playlists') {
@@ -402,7 +425,8 @@ function library() {
     box.append(el('form', { css: 'margin-bottom:36px;max-width:520px', onsubmit: (e) => { e.preventDefault(); if (name.value.trim()) location.hash = `#${newList(name.value).id}`; else name.focus(); } }, el('div', { class: 'field' }, name, el('button', { class: 'btn' }, 'Make it'))),
       ...[group('Made by you', sets.Playlists.filter((l) => !l.auto && !l.from)), group('By genre', sets.Playlists.filter((l) => l.auto)), ...[...new Set(me.lists.map((l) => l.from).filter(Boolean))].map((f) => group(`From ${P.get(f)?.name || f}`, sets.Playlists.filter((l) => l.from === f)))].filter(Boolean));
     if (!sets.Playlists.length) box.append(el('p', { class: 'note' }, 'Your playlists show up here once you bring in music or make one.'), el('a', { class: 'btn', href: '#connect' }, 'Add my music'));
-  } else if (tab === 'Songs') songList(box, sets.Songs.sort((a, b) => a.title.localeCompare(b.title)), 'Songs you bring in, play or heart show up here.'); else box.append(sound());
+  } else if (tab === 'Artists') box.append(goBtn(people().length ? 'Change my artists' : 'Pick artists I like', () => intro('people', true)), el('div', { class: 'picks' , css: 'margin-top:28px' }, people().map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(C.artistIn(a.name) || a), el('b', {}, a.name)))));
+  else if (tab === 'Songs') songList(box, sets.Songs.sort((a, b) => a.title.localeCompare(b.title)), 'Songs you bring in, play or heart show up here.'); else box.append(sound());
 }
 function songList(box, songs, empty) {
   const filter = el('input', { type: 'search', placeholder: 'Filter these songs', 'aria-label': 'Filter these songs' }), out = el('div');
@@ -645,7 +669,7 @@ async function getApp() {
 addEventListener('appinstalled', () => { put({ installed: true }); if (me.onboarded && $('#first').hidden) route(); });
 // First open: get the app or stay here, tap kinds of music, tap faces, and it plays.
 function intro(step = canInstall() && !me.askedApp ? 'app' : 'kinds', only = false) {
-  if (step === 'app') { put({ askedApp: true }); return sheet(logo(), el('h1', {}, 'Get the app?'), el('p', {}, `Keep Anywave on your ${app.device().name}, like any other app. It’s free and there is nothing to sign up for.`), el('div', { class: 'choose' }, el('button', { type: 'button', onclick: getApp }, el('b', {}, 'Yes, get the app'), el('small', {}, 'It gets its own picture to tap')), el('button', { type: 'button', onclick: () => intro('kinds') }, el('b', {}, 'Not now'), el('small', {}, 'Use it right here')))); }
+  if (step === 'app') { put({ askedApp: true }); return sheet(logo(), el('h1', {}, 'Get the app?'), el('p', {}, `Keep Anywave on your ${app.device().name}, like any other app. It’s free and there is nothing to sign up for.`), el('div', { class: 'choose' }, el('button', { type: 'button', onclick: getApp }, el('b', {}, 'Yes, get the app'), el('small', {}, 'It gets its own picture to tap')), el('button', { type: 'button', onclick: () => { if (me.onboarded) { shut(); route(); } else intro('kinds'); } }, el('b', {}, 'Not now'), el('small', {}, 'Use it right here')))); }
   const done = () => { put({ onboarded: true }); shut(); if (location.hash && location.hash !== '#home') location.hash = '#home'; else route(); };
   const bar = (...b) => el('div', { class: 'bar' }, el('div', { class: 'go' }, b)), count = (n) => (only ? null : el('p', { class: 'count' }, `Step ${n} of 2`));
   if (step === 'taste') step = 'people';
@@ -686,6 +710,12 @@ if (PREVIEW) $('#hint').textContent = 'This is the silent preview. Songs open in
 
 // YouTube's rules: what a sign-in brought is refreshed or dropped within 30 days.
 if (me.connected.youtube?.signedIn && me.connected.youtube.at < Date.now() - 30 * DAY) { DB.dropPlatform(me, 'youtube'); DB.save(); toast('Sign in to YouTube again under Connect to refresh those songs.'); }
+// A link that brings a set of stations. It adds to what someone has and never takes anything away.
+const set = !PREVIEW && PACKS[location.hash.match(/^#stations=(\w+)$/)?.[1]];
+if (set) {
+  const first = !me.onboarded, have = new Set(me.stations.map((t) => t.id)); put({ stations: [...me.stations, ...set.stations.filter((t) => !have.has(t.id))], onboarded: true }); await DB.flush();
+  history.replaceState(null, '', `${location.pathname}#home`); setTimeout(() => { toast(`${set.stations.length} radio stations are ready.`); if (first && canInstall()) intro('app'); }, 0);
+}
 const given = location.hash.startsWith('#setup=') ? DB.unpack(await DB.fromLink(location.hash.slice(7))) : null;
 wear();
 if (given && !me.onboarded) await takeOver(given);
