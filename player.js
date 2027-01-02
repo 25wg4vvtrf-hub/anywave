@@ -1,4 +1,5 @@
 // One set of controls over four kinds of player: YouTube, SoundCloud, Vimeo and plain audio.
+import { getFile } from './lib/store.js';
 const scripts = {};
 const script = (src) => (scripts[src] ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete scripts[src]; no(new Error('blocked')); }; document.head.append(s); }));
 let ytWait = null;
@@ -14,8 +15,8 @@ export function makePlayer(box, on) {
     async audio(src, live, art) {
       box.replaceChildren(art);
       // Some stations send their sound in small parts, which most browsers need help with.
-      let hls = null;
-      if (src.hls && !audio.canPlayType('application/vnd.apple.mpegurl')) { const { default: Hls } = await import('./lib/hls.js'); if (!live()) return; hls = new Hls({ enableWorker: false }); hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && live()) on.fail(); }); hls.loadSource(src.url); hls.attachMedia(audio); } else audio.src = src.url;
+      let hls = null, mine = null;
+      if (src.hls && !audio.canPlayType('application/vnd.apple.mpegurl')) { const { default: Hls } = await import('./lib/hls.js'); if (!live()) return; hls = new Hls({ enableWorker: false }); hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && live()) on.fail(); }); hls.loadSource(src.url); hls.attachMedia(audio); } else if (src.file) { const b = await getFile(src.file); if (!live()) return; if (!b) return on.fail(); mine = URL.createObjectURL(b); audio.src = mine; } else audio.src = src.url;
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older phones */ }
       const plain = !hls; let rested = false;
       // No sound after a while means the address does not answer.
@@ -25,7 +26,7 @@ export function makePlayer(box, on) {
       audio.onended = () => live() && on.end(); audio.onerror = () => live() && on.fail();
       audio.ontimeupdate = () => live() && on.time(audio.currentTime, audio.duration || 0);
       // After a pause, live radio is opened afresh: it joins what is on now, and iPhones stay silent otherwise.
-      cur = { play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { clearTimeout(slow); hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); } };
+      cur = { play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { clearTimeout(slow); hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); if (mine) URL.revokeObjectURL(mine); } };
       cur.play();
     },
     // One YouTube player is kept from song to song. Phones let it go on to the next song by itself that way.
