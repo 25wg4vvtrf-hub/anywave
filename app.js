@@ -14,6 +14,7 @@ import { readSong } from './lib/mine.js';
 import * as C from './lib/catalog.js';
 import * as app from './lib/install.js';
 import { PACKS, FREE } from './lib/packs.js';
+import * as F from './lib/feel.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -560,6 +561,54 @@ async function home() {
   drawLists(); drawNew(); if (!PREVIEW) setTimeout(readCharts, 5000);
 }
 
+/* ---------- mood ---------- */
+// Type a word, a feeling or a whole sentence. lib/feel.js works out what is meant, and the songs are the ones people gathered for it.
+const SAY = ['hype', 'driving alone at 2am', 'I just got the job!!', 'villain walking away from an explosion', 'crying in the shower', 'cleaning the house on a Sunday', 'when she texts you back', 'gym rage', 'watching the sunset with my best friends', 'I miss my grandma', 'getting ready with the girls', 'lock in'];
+const FIRST = ['hype', 'sad', 'villain', 'love', 'edits', 'chill', 'happy', 'gym', 'nightdrive', 'heartbreak', 'aura', 'party'];
+const goMood = (text) => { const v = text.trim().slice(0, 300); if (!v) return false; const h = `#mood=${encodeURIComponent(v)}`; if (location.hash === h) route(); else location.hash = h; return true; };
+function moodBox(value = '') {
+  const input = el('input', { type: 'text', value, maxlength: 300, placeholder: SAY[0], 'aria-label': 'A word, a feeling or a whole sentence', autocomplete: 'off', enterkeyhint: 'go' }); let n = 0;
+  const turn = setInterval(() => { if (!input.isConnected) return clearInterval(turn); if (!input.value && document.activeElement !== input) input.placeholder = SAY[n = (n + 1) % SAY.length]; }, 2600);
+  return el('form', { class: 'field pill moodbox', onsubmit: (e) => { e.preventDefault(); if (goMood(input.value)) input.blur(); else input.focus(); } }, input, el('button', { class: 'btn', 'aria-label': 'Find songs' }, icon('M5 12h14M13 6l6 6-6 6')));
+}
+const moodTile = (d, m) => { const l = (d.moods.get(m.id) || []).slice(0, 14).map((i) => d.songs[i]).filter((t) => t.art), t = daily(l.map((x) => ({ ...x, id: x.title })), m.id, 1)[0]; return el('a', { class: 'kind', css: `--k:${m.h}`, href: `#mood=${encodeURIComponent(m.name)}` }, t ? picture(t.art, { looked: true, kind: 'song' }, 'mid') : null, el('b', {}, m.name)); };
+async function mood() {
+  const run = asked, box = el('div', { class: 'kinds' }), rest = el('div'); view(el('section', { class: 'askmood' }, el('h1', {}, 'What’s the mood?'), moodBox(), el('p', { class: 'note' }, 'Type a word, a feeling or a whole sentence.')), el('section', {}, el('h2', {}, 'Or tap one'), box, rest));
+  try { const d = await F.load(); if (run !== asked) return; const list = [...FIRST.map((i) => F.moodOf.get(i)), ...F.MOODS.filter((m) => !FIRST.includes(m.id))].filter((m) => m && d.moods.get(m.id)?.length), draw = (k) => { box.replaceChildren(...list.slice(0, k).map((m) => moodTile(d, m))); rest.replaceChildren(k < list.length ? el('button', { class: 'btn quiet all', onclick: () => draw(list.length) }, `Show all ${list.length} moods`) : ''); }; draw(12); }
+  catch (e) { if (run === asked) box.replaceWith(el('p', { class: 'note' }, say(e))); }
+}
+const asTrack = (t) => { if (t.id) return t; const id = S.trackId(t.artist, t.title); return C.known(id) ? { ...C.known(id), art: t.art || C.known(id).art } : { id, kind: 'song', title: t.title, artist: t.artist, art: t.art, duration: t.duration, sources: t.yt ? [{ type: 'youtube', id: t.yt, label: 'YouTube', full: true }] : [] }; };
+async function moodFor(text) {
+  const run = asked, live1 = () => run === asked, heard = F.read(text), known = [...heard.moods, ...heard.styles].sort((a, b) => b[1] - a[1]), lead = F.moodOf.get(known[0]?.[0]), quick = heard.words <= 2 && known.length && !(heard.moods.length && heard.styles.length);
+  const long = text.length > 30, title = el('h1', { class: heard.care ? 'mid' : long ? 'long' : text.length > 14 ? 'mid' : undefined }, heard.care ? 'Songs to hold on to' : text), say1 = el('p', { class: 'heard', role: 'status' }), acts = el('div', { class: 'two' }), box = el('div', { class: 'moodlist' }), tilt = el('div', { class: 'chips' }), care = el('div');
+  const color = () => { if (lead && !now.on) { root.style.setProperty('--mh', lead.h); setHue(lead.h); } }; color();
+  const names = () => el('span', { class: 'hearing' }, known.map(([id]) => el('a', { class: 'chip', href: `#mood=${encodeURIComponent(F.moodOf.get(id).name)}` }, F.moodOf.get(id).name)));
+  if (heard.care) care.replaceChildren(el('div', { class: 'care' }, el('p', { class: 'big' }, 'If you’re thinking about hurting yourself, you don’t have to go through it alone.'), el('p', {}, 'In the US, call or text 988 any time, day or night. It’s free. Anywhere else, this page lists a number near you.'), el('div', { class: 'two' }, el('a', { class: 'btn', href: 'tel:988' }, 'Call 988'), el('a', { class: 'btn quiet', href: 'https://findahelpline.com', target: '_blank', rel: 'noopener' }, 'Find a number'))));
+  view(moodBox(heard.care ? '' : text), care, el('section', { class: 'moodtop' }, title, say1, acts), box, tilt);
+  const wait = (m) => { if (live1() && !list.length) say1.replaceChildren(known.length ? names() : '', el('span', { class: 'dots3' }, m)); };
+  let list = [], lean = [], found = [], people = 0, guess = false; const shownKeys = new Set(), key = (t) => F.same(t.artist, t.title);
+  const other = () => el('span', { class: 'hearing' }, ['hype', 'happy', 'sad', 'love', 'chill'].map((id) => el('a', { class: 'chip', href: `#mood=${encodeURIComponent(F.moodOf.get(id).name)}` }, F.moodOf.get(id).name)));
+  const draw = () => {
+    if (!live1()) return; if (!list.length) { say1.replaceChildren(el('span', {}, 'I don’t know that one yet. Say it another way, add how it feels, or tap one of these.'), other()); acts.replaceChildren(); return; }
+    if (guess) say1.replaceChildren(el('span', {}, people > 2 ? 'I don’t know that one as a mood yet. These come from playlists people gave that name. Or tap a mood.' : 'I don’t know that one as a mood yet, so these are songs with those words in the name. Or tap a mood.'), other()); else say1.replaceChildren(known.length ? names() : '', el('span', {}, noAds() ? `${many(list.length, 'song')} without ads, from independent artists.` : `${many(list.length, 'song')}${people > 2 ? `, with help from ${people} playlists people made for this` : ''}.`));
+    acts.replaceChildren(el('button', { class: 'btn', onclick: () => { const l = list.filter((t) => !t.none); play(l[0] || list[0], list); } }, icon(PLAY), 'Play'), el('button', { class: 'btn quiet', onclick: () => { const l = mix(list.filter((t) => !t.none)); if (l.length) play(l[0], l); } }, 'Shuffle'), el('button', { class: 'btn quiet', onclick: (e) => { for (const t of list) DB.addSong(me, t); newList(heard.care ? 'Songs to hold on to' : text[0].toUpperCase() + text.slice(1, 60), list.map((t) => t.id)); sort(); e.currentTarget.disabled = true; e.currentTarget.textContent = 'Saved'; toast('Saved. It’s in My music.'); } }, 'Save playlist'));
+    box.replaceChildren(grow('', list, 30, (l) => rows(l))); box.querySelector('h2')?.remove();
+    const lead1 = list.find((t) => t.art); if (lead1 && live()) field.photo(big(lead1.art));
+  };
+  const build = async (skip = new Set()) => { const l = (await F.songsFor(heard, { found, lean, skip, avoid: heard.care ? ['sad', 'heartbreak', 'lonely', 'grief', 'emo', 'villain', 'missing'] : [], max: 100 })).map(asTrack); if (!live1()) return; list = l; l.forEach((t) => shownKeys.add(key(t))); draw(); warm(l.filter((t) => !t.sources.length).slice(0, 6), live1); };
+  const turn = (id) => async () => { lean = id ? [id] : []; await build(id ? undefined : shownKeys); if (live1()) scrollTo({ top: 0, behavior: 'smooth' }); };
+  try {
+    if (noAds()) { wait('Finding songs without ads…'); list = !known.length ? [] : await S.quietMood(F.quietFor(heard), heard.care ? '' : heard.left.slice(0, 2).join(' ')); return draw(); }
+    wait(quick ? 'Getting the songs…' : 'Reading what you wrote…'); await F.load(); if (!live1()) return;
+    if (quick) await build(); else setTimeout(() => wait('Looking through playlists people made for this…'), 900);
+    const asks = F.questions(text, heard), more = PREVIEW ? null : await within(S.gathered(asks, F.same, F.gist, live1), 11000, null).catch(() => null); if (!live1()) return;
+    found = more?.songs || []; people = more?.people || 0; guess = !known.length; if (guess && found.length < 30 && !PREVIEW) { people = 0; found = await S.named(text).catch(() => []); } if (!live1()) return;
+    // A quick answer stays as it is. What people's playlists add goes below it.
+    if (quick) { const have = new Set(list.map(key)), add = found.filter((t) => !have.has(key(t))).slice(0, 50).map(asTrack); if (add.length) { list = [...list, ...add]; add.forEach((t) => shownKeys.add(key(t))); draw(); } } else await build();
+    if (live1() && list.length) tilt.replaceChildren(...[['hype', 'More hype'], ['chill', 'Calmer'], ['sad', 'Sadder'], ['happy', 'Happier'], ['edits', 'More like an edit']].filter(([id]) => !known.some(([k]) => k === id) && !(heard.care && !['chill', 'happy'].includes(id))).map(([id, n]) => el('button', { class: 'chip', onclick: turn(id) }, n)), el('button', { class: 'chip', onclick: turn(null) }, 'Different songs'));
+  } catch (e) { if (live1()) say1.textContent = say(e); }
+}
+
 /* ---------- radio ---------- */
 // One row per station, with a plain Add button. Tapping the row plays it first, so people can check it is the right one.
 const stationRows = (list) => el('ul', { class: 'rows stations' }, list.map((t) => {
@@ -902,10 +951,10 @@ $('#me').onclick = () => { location.hash = '#options'; };
 
 /* ---------- moving around ---------- */
 const nav = () => document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === document.body.dataset.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-const PAGES = { freegal, home, library, connect, radio, favorites, options };
+const PAGES = { freegal, mood, home, library, connect, radio, favorites, options };
 function route() {
-  asked++; const h = location.hash.slice(1), list = /^(genre|pl|mix)-/.test(h), deep = h.match(/^(artist|album)-(\d+)$/), [, page, sub] = h.match(/^(add|options)-(\w+)$/) || [], v = page ? (page === 'add' ? 'connect' : 'options') : Object.hasOwn(PAGES, h) ? h : 'home';
-  document.body.dataset.view = deep ? 'artist' : list ? (h.startsWith('mix-') ? 'mix' : 'library') : v; $('#q').value = ''; nav(); scrollTo(0, 0); deep ? (deep[1] === 'artist' ? artistPage : albumPage)(deep[2]) : list ? playlist(h) : PAGES[v](sub);
+  asked++; const h = location.hash.slice(1), list = /^(genre|pl|mix)-/.test(h), deep = h.match(/^(artist|album)-(\d+)$/), felt = h.startsWith('mood='), [, page, sub] = h.match(/^(add|options)-(\w+)$/) || [], v = page ? (page === 'add' ? 'connect' : 'options') : Object.hasOwn(PAGES, h) ? h : 'home';
+  document.body.dataset.view = felt ? 'mood' : deep ? 'artist' : list ? (h.startsWith('mix-') ? 'mix' : 'library') : v; $('#q').value = ''; nav(); scrollTo(0, 0); document.body.classList.toggle('felt', felt); felt ? moodFor(decodeURIComponent(h.slice(5).replace(/%(?![\da-f]{2})/gi, '%25'))) : deep ? (deep[1] === 'artist' ? artistPage : albumPage)(deep[2]) : list ? playlist(h) : PAGES[v](sub);
 }
 addEventListener('hashchange', route);
 let wasOn = false;
