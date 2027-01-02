@@ -123,7 +123,7 @@ const sort = () => sortMusic(me, (done, total) => { sortNote = done < total ? `S
 /* ---------- playing ---------- */
 const now = { track: null, list: [], src: null, tried: new Set(), on: false, dur: 0, looked: null, counted: false, run: 0, msg: '' };
 const player = makePlayer($('#media'), {
-  state(on) { now.on = on; document.body.classList.toggle('sounding', on); if (on) now.msg = ''; paintNow(); field.set({ e: on ? 1 : 0.15 }); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; },
+  state(on) { now.on = on; document.body.classList.toggle('sounding', on); if (on) { const had = now.msg || now.stuck; now.msg = ''; now.stuck = false; if (had) paintMore(); } paintNow(); field.set({ e: on ? 1 : 0.15 }); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; },
   time(s, d) {
     if (!Number.isFinite(d)) d = 0;
     now.dur = d || now.track?.duration || 0;
@@ -136,7 +136,8 @@ const player = makePlayer($('#media'), {
   end: () => (now.track?.kind === 'station' ? (now.back = (now.back || 0) + 1) < 4 && now.src ? setTimeout(() => now.track?.kind === 'station' && now.src && player.load(now.src, cover(now.track)), now.back > 1 ? 1500 : 0) : nextSource() : step(1)),
   fail: () => nextSource(),
   tv(ok) { now.tv = ok; if (now.track) paintMore(); },
-  tap() { now.on = false; now.msg = 'One more tap: press the big play button.'; paintNow(); paintMore(); },
+  tap() { now.on = false; now.stuck = now.src?.type === 'youtube'; now.msg = now.stuck ? 'Tap the picture to start.' : 'One more tap: press the big play button.'; paintNow(); paintMore(); },
+  stall() { now.stuck = true; now.msg = 'This one is taking long to load.'; paintMore(); },
 });
 
 function played(t) {
@@ -151,7 +152,7 @@ async function play(track, list = [track]) {
   // Live radio only ever leads to live radio. Next and previous never land on a song or a mix from there.
   if (track.kind === 'station') list = list.filter((t) => t.kind === 'station');
   const run = ++now.run;
-  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, back: 0, msg: '' });
+  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, back: 0, again: false, stuck: false, msg: '' });
   if (!player.hush()) $('#media').replaceChildren(cover(track));
   if (innerWidth < 1000) $('#stage').classList.add('open');
   const s = hash(track.id);
@@ -182,15 +183,16 @@ async function playMix(m) {
 }
 async function lookEverywhere(run) {
   now.msg = 'Finding the song…'; paintMore();
+  const slow = setTimeout(() => { if (run === now.run && now.msg === 'Finding the song…') { now.msg = 'Still looking. A few more seconds…'; paintMore(); } }, 4000);
   try {
-    const t = now.track, k = C.known(t.id); if (k) { t.sources.push(...k.sources); now.msg = ''; return; }
-    const r = await S.find({ title: t.title, artist: t.artist, duration: t.duration || 0 }, auth(), keep);
+    const t = now.track, k = C.known(t.id); if (k?.sources.some((s) => !now.tried.has(sourceKey(s)))) { t.sources.push(...k.sources); now.msg = ''; return; }
+    const r = await S.find({ title: t.title, artist: t.artist, duration: t.duration || 0 }, auth(), keep, now.tried);
     if (run !== now.run) return;
     const same = (a, b) => a.type === b.type && (a.id || a.url) === (b.id || b.url);
     for (const s of r.sources) if (!t.sources.some((x) => same(x, s))) t.sources.push(s);
     if (me.songs[t.id]) { DB.addSong(me, t); DB.save(); }
     now.looked = r.looked; now.msg = '';
-  } catch (e) { if (run === now.run) { now.looked = []; now.msg = e.message; } }
+  } catch (e) { if (run === now.run) { now.looked = []; now.msg = say(e); } } finally { clearTimeout(slow); }
 }
 // Stations without commercials, the ones that fit a kind of music first.
 const freeFor = (...ids) => { const score = (t) => Math.min(...t.kinds.map((k) => { const i = ids.indexOf(k); return i < 0 ? 99 : i + t.kinds.indexOf(k) / 10; })); return [...FREE].sort((a, b) => score(a) - score(b)); };
@@ -201,17 +203,22 @@ async function nextSource() {
   const pick = () => { const left = t.sources.filter((s) => !now.tried.has(sourceKey(s))); return left.find((s) => s.full) || left[0]; };
   let s = pick();
   if ((!s || !s.full) && !now.looked && t.kind !== 'station') { await lookEverywhere(run); if (run !== now.run) return; s = pick(); }
+  // Everything on the artist's channel refused: ask the other places once, before giving up.
+  if (!s?.full && !now.again && [...now.tried].some((k) => k.startsWith('youtube'))) { now.again = true; await lookEverywhere(run); if (run !== now.run) return; s = pick(); }
   // A station that moved: ask the list for today's address, once.
   if (!s && t.uuid && !now.moved) { now.moved = true; const [f] = await S.refresh([t]).catch(() => [t]); if (run !== now.run) return; s = f.sources.find((x) => !now.tried.has(sourceKey(x))); if (s) { t.sources = f.sources; me.stations = me.stations.map((x) => (x.id === t.id ? f : x)); DB.save(); } }
   if (!s && t.kind === 'station') now.msg = 'This station is not answering. It may be off the air, or it moved. Try another one with the same name.';
-  if (!s) { player.stop(); $('#media').replaceChildren(cover(t)); delete $('#stage').dataset.type; now.on = false; now.src = null; now.msg ||= 'I found the name, but nowhere to play it yet.'; paintNow(); paintMore(); return; }
+  if (!s) { player.stop(); $('#media').replaceChildren(cover(t)); delete $('#stage').dataset.type; now.on = false; now.src = null; now.stuck = true; now.msg = t.kind === 'station' ? now.msg : 'I could not find this one to play here.'; paintNow(); paintMore();
+    // In a playlist or a mix the music goes on by itself.
+    if (now.list.length > 1 && now.list.auto !== false && t.kind !== 'station') setTimeout(() => { if (run === now.run && !now.src) step(1); }, 3500);
+    return; }
   use(s);
 }
 let nudge;
 function use(s) {
-  now.tried.add(sourceKey(s)); now.src = s; $('#stage').dataset.type = s.type; now.msg = ''; paintMore(); player.load(s, cover(now.track));
+  now.tried.add(sourceKey(s)); now.src = s; $('#stage').dataset.type = s.type; now.msg = ''; now.stuck = false; paintMore(); player.load(s, cover(now.track));
   // Phones often block a song from starting by itself, and some players don't say so.
-  clearTimeout(nudge); nudge = setTimeout(() => { if (now.src === s && !now.on && !now.msg) { now.msg = 'Tap the play button on the picture to start.'; $('#stage').classList.add('open'); paintMore(); } }, 4500);
+  clearTimeout(nudge); nudge = setTimeout(() => { if (now.src === s && !now.on && !now.msg) { now.stuck = true; now.msg = s.type === 'youtube' ? 'If it has not started, tap the picture.' : 'Press the big play button to start.'; $('#stage').classList.add('open'); paintMore(); } }, 4500);
 }
 function step(d) {
   const i = now.list.findIndex((t) => t.id === now.track?.id) + d;
@@ -230,6 +237,11 @@ function paintNow() {
 function paintMore() {
   const t = now.track, out = [];
   if (now.msg) out.push(el('p', { class: 'note', role: 'status' }, now.msg));
+  // Always a way on, whatever a video does.
+  if (now.stuck) {
+    const left = t.sources.some((s) => !now.tried.has(sourceKey(s))), next = now.list[now.list.findIndex((x) => x.id === t.id) + 1];
+    out.push(el('div', { class: 'two stuck' }, t.kind !== 'station' && now.src && (left || !now.again) ? el('button', { class: 'btn', onclick: () => nextSource() }, 'Try another version') : null, next ? el('button', { class: 'btn quiet', onclick: () => step(1) }, t.kind === 'station' ? 'Next station' : 'Next song') : null));
+  }
   if (now.mix) out.push(el('p', { class: 'note' }, `Playing ${now.mix.title}, your mix.`), el('div', { class: 'srcs' }, el('button', { onclick: () => { const l = now.list, i = l.findIndex((x) => x.id === t.id); put({ blocked: [...me.blocked, t.id].slice(-2000) }); step(1); if (i >= 0) l.splice(i, 1); } }, 'Don’t play this song again')));
   if (t.kind === 'station') {
     const on = me.autoplay?.id === t.id;
@@ -242,10 +254,10 @@ function paintMore() {
   }
   if (now.src?.type === 'audio' && now.tv) out.push(el('button', { class: 'btn quiet tv', onclick: () => player.tv() }, icon('M7 17H4V5h16v12h-3M12 14l5 6H7z'), 'Play on the TV'));
   if (now.src?.type === 'audio' && now.src.full) out.push(el('p', { class: 'note' }, `${t.free ? 'No commercials on this station. ' : ''}You can open another app or a game and this keeps playing.`));
-  const settled = now.looked && !t.sources.some((s) => s.full);
+  const settled = now.looked && (now.src ? !now.src.full : now.stuck);
   if (settled) {
-    out.push(el('p', { class: 'note' }, t.sources.length ? 'This is a 30-second preview. I could not find the whole song to play here.' : 'I could not find this song to play here.'));
-    out.push(el('div', { class: 'srcs' }, el('a', { class: 'btn quiet', target: '_blank', rel: 'noopener', href: `https://www.youtube.com/results?${qs({ search_query: `${t.artist} ${t.title}` })}` }, 'Find it on YouTube')));
+    out.push(el('p', { class: 'note' }, now.src ? 'This is a 30-second preview. I could not find the whole song to play here.' : 'I could not find this song to play here.'));
+    out.push(el('div', { class: 'srcs' }, el('a', { class: 'btn quiet', target: '_blank', rel: 'noopener', href: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${t.artist} ${t.title}`)}` }, 'Find it on YouTube')));
   }
   for (const l of now.looked || []) if (l.error) out.push(el('p', { class: 'note' }, l.error));
   if (t.sources.length && t.kind !== 'station') out.push(el('h3', {}, 'Playing from'), el('div', { class: 'srcs' }, t.sources.filter((s, i, l) => s.full || i === l.findIndex((x) => !x.full)).slice(0, 8).map((s) => el('button', { 'aria-pressed': String(s === now.src), onclick: () => use(s) }, s.label + (s.full ? '' : ' (30 sec)')))));
@@ -293,19 +305,29 @@ async function ask(text) {
   if (run === asked && !now.on) field.set({ e: 0.1 });
 }
 async function search(text, live) {
-  view(el('ul', { class: 'steps' }, el('li', { class: 'live' }, `Looking everywhere for “${text}”`)));
-  const [r, waves] = await Promise.all([S.search(text, auth(), keep), S.stations({ q: text }).catch(() => [])]); if (!live()) return;
+  const got = {}, looking = el('ul', { class: 'steps' }, el('li', { class: 'live' }, `Looking everywhere for “${text}”`)), spots = Object.fromEntries(['top', 'mine', 'songs', 'videos', 'free', 'radio', 'shows'].map((k) => [k, el('div', { class: 'part' })]));
+  view(looking, ...Object.values(spots));
   const open = async (s) => { view(el('p', { class: 'note' }, `Opening ${s.name}…`)); try { const list = await S.episodes(s.feed); view(el('section', {}, el('h2', {}, s.name), rows(list))); } catch { toast(`${s.name} does not let other sites read its episodes.`); ask(text); } };
-  const part = (t, l) => (l?.length ? el('section', {}, el('h2', {}, t), rows(l)) : null);
+  const fill = (k, t, node) => { if (live() && node) { spots[k].replaceChildren(el('section', {}, el('h2', {}, t), node)); looking.hidden = true; } };
+  const songs = (k, t, l) => { if (l?.length) { l.auto = false; fill(k, t, rows(l)); } };
+  if (PREVIEW) fill('top', `Find “${text}” on`, listenAt({ title: text, artist: '' }));
   const w = text.toLowerCase().split(/\s+/), mine = Object.values(me.songs).filter((s) => w.every((x) => `${s.title} ${s.artist}`.toLowerCase().includes(x))).slice(0, 5);
-  const out = [part('In your music', mine), part('Songs', r.songs), part('On YouTube', r.videos), part('Free in full on Audius', r.free?.slice(0, 8)),
-    r.shows?.length ? el('section', {}, el('h2', {}, 'Podcasts'), el('div', { class: 'shelf' }, r.shows.map((s) => el('button', { class: 'tile', onclick: () => open(s) }, cover(s), el('b', {}, s.name), el('small', {}, s.by))))) : null].filter(Boolean);
+  songs('mine', 'In your music', mine);
   // Asking for a station by name or number puts live radio on top, so nobody taps a song by mistake.
-  const air = waves.length ? el('section', {}, el('h2', {}, 'Live radio'), stationRows(waves.slice(0, 6))) : null, wantsRadio = /\b(radio|fm|am|station)\b|^\d{2,4}([.,]\d)?$|^[kw][a-z]{2,3}$/i.test(text) || waves.some((t) => t.title.toLowerCase() === text.toLowerCase());
-  if (air) out[wantsRadio ? 'unshift' : 'push'](air);
-  if (PREVIEW) out.unshift(el('section', {}, el('h2', {}, `Find “${text}” on`), listenAt({ title: text, artist: '' })));
-  view(out.length ? out : el('p', { class: 'note' }, r.failed.length ? 'The music services did not answer. Check your internet and try again.' : 'Nothing by that name. Try the artist and the song together, or paste a link to it.'));
+  const wantsRadio = /\b(radio|fm|am|station)\b|^\d{2,4}([.,]\d)?$|^[kw][a-z]{2,3}$/i.test(text);
+  const air = S.stations({ q: text }).then((l) => { if (l.length) fill(wantsRadio || l.some((t) => t.title.toLowerCase() === text.toLowerCase()) ? 'top' : 'radio', 'Live radio', stationRows(l.slice(0, 6))); return l; }).catch(() => []);
+  const r = await S.search(text, auth(), keep, (k, l) => {
+    got[k] = l;
+    if (k === 'songs') { songs('songs', 'Songs', l); warm(l.slice(0, 3), live); }
+    if (k === 'free') songs('free', 'Free in full on Audius', l.slice(0, 8));
+    if (k === 'shows' && l.length) fill('shows', 'Podcasts', el('div', { class: 'shelf' }, l.map((s) => el('button', { class: 'tile', onclick: () => open(s) }, cover(s), el('b', {}, s.name), el('small', {}, s.by)))));
+  });
+  if (live()) songs('videos', 'On YouTube', r.videos);
+  await air; if (!live() || !looking.isConnected) return; looking.hidden = true;
+  if (!Object.values(spots).some((x) => x.childNodes.length)) view(el('p', { class: 'note' }, r.failed.length ? 'The music services did not answer. Check your internet and try again.' : 'Nothing by that name. Try the artist and the song together, or paste a link to it.'), r.failed.length ? el('button', { class: 'btn', onclick: () => ask(text) }, 'Try again') : null);
 }
+// The first results are looked up while people read them, so a tap plays right away. Phones only let a video start by itself when it starts right at the tap.
+async function warm(list, live) { for (const t of list) { if (!live()) return; if (!C.known(t.id)) await ready(t); } }
 async function link(text, live) {
   if (PREVIEW) return view(el('p', { class: 'note' }, 'Links open on the full website. This preview page is not allowed to look things up.'));
   // Someone's own SoundCloud pasted into the search bar: bring it all in.

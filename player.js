@@ -2,7 +2,7 @@
 const scripts = {};
 const script = (src) => (scripts[src] ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { delete scripts[src]; no(new Error('blocked')); }; document.head.append(s); }));
 let ytWait = null;
-export const ytReady = () => (ytWait ||= (async () => { if (window.YT?.Player) return; const p = new Promise((ok) => { window.onYouTubeIframeAPIReady = ok; }); await script('https://www.youtube.com/iframe_api'); if (!window.YT?.Player) await p; })().catch((e) => { ytWait = null; throw e; }));
+export const ytReady = () => (ytWait ||= (async () => { if (window.YT?.Player) return; let late; await Promise.race([script('https://www.youtube.com/iframe_api'), new Promise((_, no) => { late = setTimeout(() => { delete scripts['https://www.youtube.com/iframe_api']; no(new Error('blocked')); }, 8000); })]); clearTimeout(late); for (let i = 0; !window.YT?.Player; i++) { if (i > 80) { delete scripts['https://www.youtube.com/iframe_api']; throw new Error('blocked'); } await new Promise((ok) => setTimeout(ok, 100)); } })().catch((e) => { ytWait = null; throw e; }));
 
 export function makePlayer(box, on) {
   let cur = null, run = 0, volume = 80, yt = null;
@@ -18,30 +18,34 @@ export function makePlayer(box, on) {
       if (src.hls && !audio.canPlayType('application/vnd.apple.mpegurl')) { const { default: Hls } = await import('./lib/hls.js'); if (!live()) return; hls = new Hls({ enableWorker: false }); hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && live()) on.fail(); }); hls.loadSource(src.url); hls.attachMedia(audio); } else audio.src = src.url;
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older phones */ }
       const plain = !hls; let rested = false;
+      // No sound after a while means the address does not answer.
+      const slow = setTimeout(() => { if (live() && !audio.currentTime && audio.readyState < 3 && !audio.paused) on.fail(); }, 12000);
       audio.volume = volume / 100;
       audio.onplay = () => live() && on.state(true); audio.onpause = () => { if (live()) { rested = true; on.state(false); } };
       audio.onended = () => live() && on.end(); audio.onerror = () => live() && on.fail();
       audio.ontimeupdate = () => live() && on.time(audio.currentTime, audio.duration || 0);
       // After a pause, live radio is opened afresh: it joins what is on now, and iPhones stay silent otherwise.
-      cur = { play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); } };
+      cur = { play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { clearTimeout(slow); hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); } };
       cur.play();
     },
     // One YouTube player is kept from song to song. Phones let it go on to the next song by itself that way.
     async youtube(src, live) {
       await ytReady(); if (!live()) return;
-      if (yt?.ready && box.contains(yt.p.getIframe())) { yt.live = live; yt.p.loadVideoById(src.id); yt.p.setVolume(volume); cur = yt.ctl; return; }
+      if (yt?.ready && box.contains(yt.p.getIframe())) { yt.live = live; yt.state = -1; yt.since = Date.now(); yt.p.loadVideoById(src.id); yt.p.setVolume(volume); cur = yt.ctl; return; }
       const el = document.createElement('div'); box.replaceChildren(el);
       const me = yt = { live, ready: false }, now = () => yt === me && me.live();
       const p = me.p = new window.YT.Player(el, {
         width: '100%', height: '100%', videoId: src.id, playerVars: { autoplay: 1, playsinline: 1, rel: 0, origin: location.origin },
         events: {
-          onReady: () => { if (yt !== me) return; me.ready = true; if (!now()) return; p.setVolume(volume); p.playVideo(); },
-          onStateChange: (e) => { if (!now()) return; if (e.data === 0) on.end(); else if (e.data === 1) on.state(true); else if (e.data === 2) on.state(false); },
+          onReady: () => { clearTimeout(me.wait); if (yt !== me) return; me.ready = true; if (!now()) return; p.setVolume(volume); p.playVideo(); },
+          onStateChange: (e) => { if (!now()) return; me.state = e.data; me.since = Date.now(); if (e.data === 0) on.end(); else if (e.data === 1) on.state(true); else if (e.data === 2) on.state(false); },
           onError: () => now() && on.fail(), onAutoplayBlocked: () => now() && on.tap(),
         },
       });
-      const timer = setInterval(() => me.ready && now() && on.time(p.getCurrentTime?.() || 0, p.getDuration?.() || 0), 400);
-      me.ctl = cur = { yt: true, play: () => p.playVideo?.(), pause: () => p.pauseVideo?.(), seek: (s) => p.seekTo?.(s, true), vol: (v) => p.setVolume?.(v), stop: () => { clearInterval(timer); if (yt === me) yt = null; try { p.destroy?.(); } catch { /* already gone */ } } };
+      // The video never opened, or it stopped to load and does not come back: say so, so there is always a way on.
+      me.wait = setTimeout(() => { if (!me.ready && now()) { if (yt === me) yt = null; clearInterval(timer); on.fail(); } }, 10000);
+      const timer = setInterval(() => { if (yt !== me) return clearInterval(timer); if (!me.ready || !now()) return; on.time(p.getCurrentTime?.() || 0, p.getDuration?.() || 0); if (me.state === 3 && Date.now() - me.since > 10000) { me.since = Infinity; on.stall?.(); } }, 400);
+      me.ctl = cur = { yt: true, play: () => p.playVideo?.(), pause: () => p.pauseVideo?.(), seek: (s) => p.seekTo?.(s, true), vol: (v) => p.setVolume?.(v), stop: () => { clearInterval(timer); clearTimeout(me.wait); if (yt === me) yt = null; try { p.destroy?.(); } catch { /* already gone */ } } };
     },
     async soundcloud(src, live) {
       await script('https://w.soundcloud.com/player/api.js'); if (!live()) return;

@@ -389,3 +389,4 @@ button,a{touch-action:manipulation}.btn:active,.chip:active,.tile:active,.dial1:
 .tv{gap:10px;margin:12px 0}.addst{margin-bottom:34px}.noads{min-height:88px}.tile.live .art{margin-bottom:10px}
 @media(max-width:640px){.hero{min-height:270px;margin-bottom:36px}[data-view=radio] .line1{margin-right:-20px}}
 .dial1>small{display:block;white-space:nowrap;text-overflow:ellipsis}
+.stuck{margin:0 0 14px}.part:empty{display:none}
