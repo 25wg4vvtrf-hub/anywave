@@ -449,10 +449,10 @@ body[data-view=home] #view>.deckbox{margin-bottom:58px}
 @media(max-width:374px){#me span{display:none}}
 
 /* ---------- Mood ---------- */
-body[data-view=mood] #ask{display:none}body[data-view=mood] #view{margin-top:14px!important}
+body:is([data-view=mood],[data-view=locked]) #ask{display:none}body:is([data-view=mood],[data-view=locked]) #view{margin-top:14px!important}
 .askmood h1{font-size:clamp(44px,12.5vw,104px);font-stretch:var(--lw,110%);font-weight:var(--lh,800);line-height:.95;letter-spacing:-.03em;margin:6vh 0 24px;overflow-wrap:normal}.askmood .note{color:var(--soft);font-size:18px;margin-top:16px}
 .moodbox{max-width:760px!important;margin:0!important;background:color-mix(in oklab,var(--bg) 82%,transparent)!important;border:2px solid var(--hot)!important}.moodbox input{font-size:clamp(19px,5vw,24px)!important;min-height:62px!important;min-width:0;text-overflow:ellipsis}.moodbox .btn{width:62px;min-height:62px;padding:0;justify-content:center;border-radius:50%;flex:none}.moodbox .btn svg{stroke-width:2.4}
-[data-style=live] body[data-view=mood] #field{opacity:.55;height:min(70svh,640px)}[data-style=live] body.felt[data-view=mood] #field{opacity:.85;-webkit-mask:linear-gradient(#000 40%,transparent);mask:linear-gradient(#000 40%,transparent)}
+[data-style=live] body:is([data-view=mood],[data-view=locked]) #field{opacity:.55;height:min(70svh,640px)}[data-style=live] body.felt:is([data-view=mood],[data-view=locked]) #field{opacity:.85;-webkit-mask:linear-gradient(#000 40%,transparent);mask:linear-gradient(#000 40%,transparent)}
 .moodtop{margin:min(20vh,170px) 0 30px!important}.care+.moodtop,div:has(>.care)+.moodtop{margin-top:44px!important}.moodtop h1{font-size:clamp(58px,19vw,170px);font-stretch:var(--lw,110%);font-weight:var(--lh,800);line-height:.9;letter-spacing:-.035em;margin:0 0 20px;overflow-wrap:anywhere;text-wrap:balance;text-shadow:0 2px 30px color-mix(in oklab,var(--bg) 70%,transparent)}.moodtop h1.mid{font-size:clamp(40px,11vw,104px);line-height:.95}.moodtop h1.long{font-size:clamp(29px,7.4vw,60px);line-height:1.05;letter-spacing:-.02em}
 .heard{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 20px;color:var(--ink);font-size:17px}.hearing{display:flex;flex-wrap:wrap;gap:8px}.hearing .chip{text-decoration:none;min-height:44px;background:var(--hot);border-color:var(--hot);color:var(--onhot);font-weight:600}
 .dots3{animation:wink 1.3s ease-in-out infinite alternate}@keyframes wink{to{opacity:.45}}
@@ -461,3 +461,9 @@ body[data-view=mood] #ask{display:none}body[data-view=mood] #view{margin-top:14p
 a.kind{display:block;text-decoration:none}@media(max-width:999px){nav a span{font-size:12px!important}nav{padding:0 4px!important}nav a{min-width:0}[data-size=large] nav a span{font-size:13px!important}}
 
 @media(max-width:374px){nav a span{font-size:10.500px!important;white-space:nowrap}}
+/* The top 50 of a year, and what keeps playing when the phone is locked */
+.ranked .rows{counter-reset:rank}.ranked .rows li{counter-increment:rank}.ranked .row::before{content:counter(rank);flex:none;width:1.7em;text-align:center;font:700 19px/1 var(--face),Geist,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink)}.ranked li.none .row::before{color:var(--soft)}.ranked+.two{margin:26px 0}
+.lasts svg{width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:2}
+.moods{display:flex;flex-wrap:wrap;gap:10px}.moods .chip,.moodlist+.chips a.chip{text-decoration:none}.moods .chip{min-height:54px;padding:0 22px;border-radius:27px;font-size:18px;font-weight:600}.chip svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
+a.adswitch{text-decoration:none;color:inherit}a.adswitch svg{flex:none;width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.8}body[data-view=home] .adswitch:has(+a.adswitch){margin-bottom:14px}
+.timebox .two{margin-top:12px}.timebox .two .btn{margin-top:0}

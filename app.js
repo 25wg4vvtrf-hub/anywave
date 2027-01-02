@@ -14,7 +14,7 @@ import { readSong } from './lib/mine.js';
 import * as C from './lib/catalog.js';
 import * as app from './lib/install.js';
 import { PACKS, FREE } from './lib/packs.js';
-import * as F from './lib/feel.js';
+import * as F from './lib/feel.js'; import * as Y from './lib/years.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -93,12 +93,12 @@ function toggleSave(t) {
 }
 const paintHeart = (b, t) => { const on = isSaved(t); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', `${on ? 'Remove' : 'Add'} ${t.title} ${on ? 'from' : 'to'} ${STATION.has(t.kind) ? 'your stations' : 'favorites'}`); };
 // A song with no free full version is shown, but dimmed, so nobody is surprised.
-const NONE = 'No free full version';
+const NONE = 'No free full version', LOCK = 'M6 11h12v9H6zM9 11V7a3 3 0 0 1 6 0v4';
 const markRow = (t) => { for (const li of document.querySelectorAll('.rows li')) if (li.dataset.id === t.id && li.querySelector('.row small')) { li.classList.toggle('none', !!t.none); li.querySelector('.row small').textContent = t.none ? `${t.artist} · ${NONE}` : t.artist; } };
 const rows = (list, remove) => el('ul', { class: 'rows' }, list.map((t) => {
   const heart = el('button', { class: 'icon heart', onclick: () => toggleSave(t) }, icon(HEART)); paintHeart(heart, t);
   const li = el('li', { 'data-id': t.id, class: t.none ? 'none' : undefined, 'aria-current': now.track?.id === t.id && 'true' },
-    el('button', { class: 'row', onclick: () => play(t, list) }, cover(t, true), el('span', {}, el('b', {}, t.title), el('small', {}, t.off ? 'Off the air when last checked' : t.none ? `${t.artist} · ${NONE}` : t.artist)), t.duration ? el('i', {}, clock(t.duration)) : null), heart,
+    el('button', { class: 'row', onclick: () => play(t, list) }, cover(t, true), el('span', {}, el('b', {}, t.title), el('small', {}, t.off ? 'Off the air when last checked' : t.none ? `${t.artist} · ${NONE}` : t.artist)), lasts(t) ? el('i', { class: 'lasts', title: 'Keeps playing with your phone locked', role: 'img', 'aria-label': 'Keeps playing with your phone locked' }, icon(LOCK)) : null, t.duration ? el('i', {}, clock(t.duration)) : null), heart,
     remove ? el('button', { class: 'icon', 'aria-label': `Take ${t.title} out of this playlist`, onclick: () => { remove(t); li.remove(); } }, icon(X)) : null);
   return li;
 }));
@@ -143,18 +143,22 @@ const player = makePlayer($('#media'), {
     if (!Number.isFinite(d)) d = 0;
     now.dur = d || now.track?.duration || 0;
     if (!scrubbing) { $('#scrub').value = now.dur ? (s / now.dur) * 1000 : 0; $('#t0').textContent = clock(s); }
+    if (document.hidden) { lockBar(s); if (!now.counted && s > 20) { now.counted = true; played(now.track); } return; }
     $('#scrub').style.setProperty('--v', `${$('#scrub').value / 10}%`); $('#dock').style.setProperty('--p', now.track?.kind === 'station' ? 0 : $('#scrub').value / 1000); $('#t1').textContent = clock(now.dur);
     // A play counts after 20 seconds, so skipped songs don't look like favourites.
     if (!now.counted && s > 20) { now.counted = true; played(now.track); }
   },
   // A live stream that stops is tried again. It never moves on to something else.
-  end: () => (now.track?.kind === 'station' ? (now.back = (now.back || 0) + 1) < 4 && now.src ? setTimeout(() => now.track?.kind === 'station' && now.src && player.load(now.src, cover(now.track)), now.back > 1 ? 1500 : 0) : nextSource() : step(1)),
+  end: () => (now.track?.kind === 'station' ? (now.back = (now.back || 0) + 1) < 4 && now.src ? (now.back < 2 ? (f) => f() : setTimeout)(() => now.track?.kind === 'station' && now.src && player.load(now.src, cover(now.track)), now.back > 1 ? 1500 : 0) : nextSource() : step(1)),
   fail: () => nextSource(),
   tv(ok) { now.tv = ok; if (now.track) paintMore(); },
   tap() { now.on = false; now.stuck = now.src?.type === 'youtube'; now.msg = now.stuck ? 'Tap the picture to start.' : 'One more tap: press the big play button.'; paintNow(); paintMore(); },
   stall() { now.stuck = true; now.msg = 'This one is taking long to load.'; paintMore(); },
 });
 
+// The bar on the lock screen.
+let barAt = 0;
+function lockBar(s) { if (!navigator.mediaSession?.setPositionState || Date.now() - barAt < 4000) return; barAt = Date.now(); try { if (now.track?.kind === 'station' || !now.dur) navigator.mediaSession.setPositionState(); else navigator.mediaSession.setPositionState({ duration: now.dur, position: Math.min(s, now.dur), playbackRate: 1 }); } catch { /* older phones */ } }
 function played(t) {
   if (t.kind === 'station') return reportPlay(t.uuid);
   const s = DB.addSong(me, t); s.plays++; me.recent = [{ id: t.id, at: Date.now() }, ...me.recent.filter((r) => r.id !== t.id)].slice(0, 200); DB.save(); if (!s.genre) sort();
@@ -180,7 +184,7 @@ async function play(track, list = [track]) {
   paintNow(); paintMore();
   if (PREVIEW) return paintPreview();
   if (!now.track.sources.some((x) => x.full && may(x))) await lookEverywhere(run);
-  if (run === now.run) { nextSource(); setTimeout(() => run === now.run && ready(list[list.findIndex((t) => t.id === track.id) + 1]), 3000); }
+  if (run === now.run) { nextSource(); setTimeout(() => { if (run !== now.run) return; const rest = list.slice(list.findIndex((t) => t.id === track.id) + 1); ready(rest[0]); player.prime(firstOf(rest.find(lasts) || {})); }, 3000); }
 }
 // The next song is found while this one plays, so there is no wait between them.
 async function ready(t) {
@@ -234,6 +238,10 @@ async function nextSource() {
     return; }
   use(s);
 }
+// What keeps playing with the phone locked: anything that is plain sound. YouTube's and SoundCloud's own players stop, or may not go on to the next song.
+const firstOf = (t) => { const l = (t.sources || []).filter(may); return l.find((s) => s.file) || l.find((s) => s.full); };
+const lasts = (t) => !!t && (t.kind === 'station' || firstOf(t)?.type === 'audio');
+const pocket = () => document.hidden && matchMedia('(pointer: coarse)').matches;
 let nudge;
 function use(s) {
   now.tried.add(sourceKey(s)); now.src = s; $('#stage').dataset.type = s.type; now.msg = ''; now.stuck = false; paintMore(); player.load(s, cover(now.track));
@@ -241,7 +249,9 @@ function use(s) {
   clearTimeout(nudge); nudge = setTimeout(() => { if (now.src === s && !now.on && !now.msg) { now.stuck = true; now.msg = s.type === 'youtube' ? 'If it has not started, tap the picture.' : 'Press the big play button to start.'; $('#stage').classList.add('open'); paintMore(); } }, 4500);
 }
 function step(d) {
-  let i = now.list.findIndex((t) => t.id === now.track?.id) + d; while (now.list[i]?.none) i += d; // songs that are known not to play are passed over
+  const from = now.list.findIndex((t) => t.id === now.track?.id) + d; let i = from; while (now.list[i]?.none) i += d; // songs that are known not to play are passed over
+  // In a pocket, only plain sound can start. The others are passed over, and if none is left the next one waits until the app is open again.
+  if (pocket() && now.list[i] && !lasts(now.list[i])) { const first = i; while (now.list[i] && (now.list[i].none || !lasts(now.list[i]))) i += d; if (!now.list[i]) { now.waits = now.list[first]; now.on = false; return paintNow(); } }
   if (now.list[i]) play(now.list[i], now.list); else if (now.mix && d > 0) playMix(now.mix); else { now.on = false; paintNow(); field.set({ e: 0.1 }); }
 }
 const toggle = () => { if (!now.src) return now.track && play(now.track, now.list); now.on ? player.pause() : player.play(); };
@@ -270,10 +280,10 @@ function paintMore() {
   if (!STATION.has(t.kind)) out.push(el('div', { class: 'srcs' }, downBtn(t), el('button', { onclick: () => addTo(t) }, 'Add to playlist')));
   if (now.src?.type === 'youtube') {
     const k = freeFor(C.artistIn(t.artist)?.genre || kinds.find((x) => x.sort === t.genre)?.id)[0];
-    out.push(el('div', { class: 'adnote' }, el('p', {}, 'This song plays from YouTube. It may show an ad, and it stops when you open another app. YouTube songs can’t be downloaded.'), k ? el('button', { class: 'btn quiet', onclick: () => play(k, FREE) }, `Play ${k.title} radio`) : null));
+    out.push(el('div', { class: 'adnote' }, el('p', {}, 'This song plays from YouTube. It may show an ad, and it stops when you lock your phone or open another app. YouTube songs can’t be downloaded.'), el('a', { class: 'btn quiet', href: '#locked', onclick: () => $('#stage').classList.remove('open') }, 'Music that keeps playing'), k ? el('button', { class: 'btn quiet', onclick: () => play(k, FREE) }, `Play ${k.title} radio`) : null));
   }
   if (now.src?.type === 'audio' && now.tv) out.push(el('button', { class: 'btn quiet tv', onclick: () => player.tv() }, icon('M7 17H4V5h16v12h-3M12 14l5 6H7z'), 'Play on the TV'));
-  if (now.src?.type === 'audio' && now.src.full) out.push(el('p', { class: 'note' }, `${t.free ? 'No commercials on this station. ' : ''}You can open another app or a game and this keeps playing.`));
+  if (now.src?.type === 'audio' && now.src.full) out.push(el('p', { class: 'note' }, `${t.free ? 'No commercials on this station. ' : ''}This keeps playing when you lock your phone or open another app.`));
   if (now.src?.concert) out.push(el('p', { class: 'note' }, 'Recorded at a concert, from the Internet Archive.'));
   const settled = now.looked && (now.src ? !now.src.full : now.stuck);
   if (settled) {
@@ -308,7 +318,7 @@ new MutationObserver(() => field.rest($('#stage').classList.contains('open') && 
   st.addEventListener('touchmove', (e) => { if (y0 === null) return; const d = e.touches[0].clientY - y0; if (d < -8) { y0 = null; st.style.translate = ''; } else if (d > 8) st.style.translate = `0 ${d - 8}px`; }, { passive: true });
   const let1 = (e) => { if (y0 === null) return; const d = e.changedTouches[0].clientY - y0; y0 = null; st.style.translate = ''; if (d > 110 && e.type === 'touchend') st.classList.remove('open'); }; st.addEventListener('touchend', let1); st.addEventListener('touchcancel', let1);
 }
-if ('mediaSession' in navigator) for (const [k, f] of [['play', () => player.play()], ['pause', () => player.pause()], ['nexttrack', () => step(1)], ['previoustrack', () => step(-1)]]) navigator.mediaSession.setActionHandler(k, f);
+if ('mediaSession' in navigator) for (const [k, f] of [['play', () => player.play()], ['pause', () => player.pause()], ['nexttrack', () => step(1)], ['previoustrack', () => step(-1)], ['seekto', (e) => { if (now.track?.kind !== 'station' && e.seekTo >= 0) player.seek(e.seekTo); }]]) try { navigator.mediaSession.setActionHandler(k, f); } catch { /* not on this phone */ }
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('#stage').classList.remove('open');
   if (e.target.closest('input,button,a') || e.metaKey || e.ctrlKey) return;
@@ -537,12 +547,32 @@ function cardsFor() {
 // Slide to a year and hear what was big then.
 let year = 0;
 function timeMachine() {
-  const of = ours(), last = new Date().getFullYear() - 1, first = 1960; year ||= 1964 + Math.floor(Math.random() * 54);
+  const of = ours(), last = 2025, first = 1959; year ||= 1964 + Math.floor(Math.random() * 60);
   const big = el('output', { class: 'year' }, String(year)), pics = el('div', { class: 'yearpics', 'aria-hidden': 'true' }), line = el('p', { class: 'note' }), slide = el('input', { type: 'range', min: first, max: last, value: year, 'aria-label': 'Year' }); let list = [], wait;
-  const find = () => { list = C.around(of, year); if (list.length < 8) list = [...new Map([...list, ...C.around(kinds, year)].map((t) => [t.id, t])).values()]; pics.replaceChildren(...list.slice(0, 4).map((t) => cover(t, 'mid'))); line.textContent = list.slice(0, 3).map((t) => t.artist).join(', '); };
+  const find = async () => { const y = year, d = await Y.load().catch(() => null); if (y !== year) return; if (!d) { line.textContent = 'The hits did not load. Check your internet.'; return; } list = Y.top(d, year); pics.replaceChildren(...list.slice(0, 4).map((t) => cover(t, 'mid'))); line.textContent = `No. 1: ${list[0].title}, ${list[0].artist}`; };
   const show = () => { year = +slide.value; big.textContent = year; slide.style.setProperty('--v', `${((year - first) / (last - first)) * 100}%`); };
   slide.oninput = () => { show(); clearTimeout(wait); wait = setTimeout(find, 140); }; show(); find();
-  return el('section', { class: 'time' }, el('h2', {}, 'Time machine'), el('div', { class: 'timebox' }, el('div', {}, big, line, slide, el('button', { class: 'btn', onclick: () => { if (list.length) play(list[0], list); } }, 'Play this year')), pics));
+  return el('section', { class: 'time' }, el('h2', {}, 'Time machine'), el('div', { class: 'timebox' }, el('div', {}, big, line, slide, el('div', { class: 'two' }, el('button', { class: 'btn', onclick: () => { location.hash = `year=${year}`; } }, 'See the top 50'), el('button', { class: 'btn', onclick: () => { const t = list.find((x) => !x.none); if (t) play(t, list); } }, 'Play'))), pics));
+}
+// One year's 50 biggest songs, in order, to play or save.
+async function yearPage(y) {
+  const run = asked; year = y; view(el('p', { class: 'note' }, 'Getting the hits…'));
+  try {
+    const d = await Y.load(); if (run !== asked) return; const l = Y.top(d, y), ok = l.filter((t) => !t.none), name = `Top 50 of ${y}`; if (!l.length) return view(el('p', { class: 'note' }, 'There is no list for that year.'), el('a', { class: 'btn', href: '#home' }, 'Back to Home'));
+    const go = (k, n) => (d[k] ? el('a', { class: 'btn quiet', href: `#year=${k}` }, n) : null), list = el('div', { class: 'ranked' }, rows(l));
+    view(el('section', { class: 'found yeartop' }, mosaic({ name, songs: l }), el('div', {}, el('h2', {}, name), el('p', {}, noAds() ? 'These songs play from YouTube, so they are off while No ads is on.' : ok.length === l.length ? 'All of them play in full.' : `${ok.length} of ${l.length} play in full. The dimmed ones have no free full version that I could find, so they are skipped.`),
+      el('div', { class: 'two' }, noAds() ? null : el('button', { class: 'btn', onclick: () => play(ok[0], l) }, 'Play'), noAds() ? null : el('button', { class: 'btn quiet', onclick: () => { const m = mix(ok); play(m[0], m); } }, 'Shuffle'), el('button', { class: 'btn quiet', onclick: (e) => { for (const t of l) DB.addSong(me, t); newList(name, l.map((t) => t.id)); sort(); e.currentTarget.disabled = true; e.currentTarget.textContent = 'Saved'; toast('Saved. It’s in My music.'); } }, 'Save playlist')))),
+      list, el('div', { class: 'two' }, go(y - 1, `${y - 1}`), go(y + 1, `${y + 1}`)), el('p', { class: 'note' }, 'Ranked by Billboard’s year-end chart for the United States, as listed on ', el('a', { href: `https://en.wikipedia.org/wiki/Billboard_Year-End_Hot_100_singles_of_${y}`, target: '_blank', rel: 'noopener' }, 'Wikipedia'), ' (CC BY-SA).'));
+  } catch (e) { if (run === asked) view(el('p', { class: 'note' }, say(e)), el('button', { class: 'btn', onclick: route }, 'Try again')); }
+}
+// Everything that goes on when the phone is locked or another app is open.
+function locked() {
+  const own = Object.values(me.songs).filter((s) => s.sources?.some((x) => x.file)), q = (n, h) => el('a', { class: 'btn quiet', target: '_blank', rel: 'noopener', href: h }, n);
+  view(el('section', { class: 'askmood' }, el('h1', {}, 'Lock your phone. It keeps playing.'), el('p', { class: 'note' }, 'Start anything on this page, then lock your phone or open a game.')),
+    el('section', {}, el('h2', {}, 'Songs by mood'), el('p', { class: 'note' }, 'Full songs by independent artists. No ads.'), el('div', { class: 'chips moods' }, ['hype', 'chill', 'happy', 'sad', 'love', 'party', 'gym', 'nightdrive', 'study', 'sleep', 'confident', 'heartbreak'].map((i) => F.moodOf.get(i)).filter(Boolean).map((m) => el('a', { class: 'chip', css: `--k:${m.h}`, href: `#locked=${encodeURIComponent(m.name)}` }, m.name)))),
+    onAir().length ? shelf('My radio stations', onAir(), '#radio') : null, shelf('Radio without commercials', freeFor(...ours().map((k) => k.id))),
+    el('section', {}, el('h2', {}, 'Your own songs'), own.length ? playButtons(own) : null, own.length ? rows(own.slice(0, 50)) : el('p', { class: 'note' }, 'Music files you own, and songs you download here, keep playing too.'), own.length ? null : el('a', { class: 'btn quiet', href: '#connect' }, 'Add songs you own')),
+    el('section', { class: 'world' }, el('h2', {}, 'Want the big hits with your phone locked?'), el('p', {}, 'Those play here from YouTube, and YouTube stops them when you leave. These apps keep playing when your phone is locked. Their free versions have ads.'), el('div', { class: 'srcs' }, q('Spotify', 'https://open.spotify.com/'), q('Pandora', 'https://www.pandora.com/'), q('SoundCloud', 'https://soundcloud.com/'))));
 }
 // Today's songs, newer hits and older hits share one row.
 let era = 'today';
@@ -557,6 +587,7 @@ async function home() {
     el('section', { id: 'meet' }),
     kinds.length ? el('section', {}, el('h2', {}, 'Every kind of music'), el('div', { class: 'shelf kindrow' }, [...liked(), ...kinds.filter((k) => !liked().includes(k))].map((k) => kindTile(k, () => { if (noAds()) { const f = freeFor(k.id); play(f[0], f); } else start(`mix-${k.id}`); })))) : null,
     adSwitch(),
+    PREVIEW ? null : el('a', { class: 'adswitch', href: '#locked' }, el('span', {}, el('b', {}, 'Lock your phone, keep listening'), el('small', {}, 'Songs and radio that don’t stop when you leave')), icon(LOCK)),
     PREVIEW ? null : el('section', { class: 'world' }, el('h2', {}, 'Know someone who loves music?'), el('p', {}, 'They get their own empty Anywave, free, on any phone or computer.'), el('div', { class: 'two' }, el('button', { class: 'btn', onclick: share }, 'Share to the world'), canInstall() ? el('button', { class: 'btn quiet', onclick: getApp }, 'Get the app') : null)));
   drawLists(); drawNew(); if (!PREVIEW) setTimeout(readCharts, 5000);
 }
@@ -565,7 +596,7 @@ async function home() {
 // Type a word, a feeling or a whole sentence. lib/feel.js works out what is meant, and the songs are the ones people gathered for it.
 const SAY = ['hype', 'driving alone at 2am', 'I just got the job!!', 'villain walking away from an explosion', 'crying in the shower', 'cleaning the house on a Sunday', 'when she texts you back', 'gym rage', 'watching the sunset with my best friends', 'I miss my grandma', 'getting ready with the girls', 'lock in'];
 const FIRST = ['hype', 'sad', 'villain', 'love', 'edits', 'chill', 'happy', 'gym', 'nightdrive', 'heartbreak', 'aura', 'party'];
-const goMood = (text) => { const v = text.trim().slice(0, 300); if (!v) return false; const h = `#mood=${encodeURIComponent(v)}`; if (location.hash === h) route(); else location.hash = h; return true; };
+const goMood = (text, at = location.hash.startsWith('#locked=') ? 'locked' : 'mood') => { const v = text.trim().slice(0, 300); if (!v) return false; const h = `#${at}=${encodeURIComponent(v)}`; if (location.hash === h) route(); else location.hash = h; return true; };
 function moodBox(value = '') {
   const input = el('input', { type: 'text', value, maxlength: 300, placeholder: SAY[0], 'aria-label': 'A word, a feeling or a whole sentence', autocomplete: 'off', enterkeyhint: 'go' }); let n = 0;
   const turn = setInterval(() => { if (!input.isConnected) return clearInterval(turn); if (!input.value && document.activeElement !== input) input.placeholder = SAY[n = (n + 1) % SAY.length]; }, 2600);
@@ -578,7 +609,7 @@ async function mood() {
   catch (e) { if (run === asked) box.replaceWith(el('p', { class: 'note' }, say(e))); }
 }
 const asTrack = (t) => { if (t.id) return t; const id = S.trackId(t.artist, t.title); return C.known(id) ? { ...C.known(id), art: t.art || C.known(id).art } : { id, kind: 'song', title: t.title, artist: t.artist, art: t.art, duration: t.duration, sources: t.yt ? [{ type: 'youtube', id: t.yt, label: 'YouTube', full: true }] : [] }; };
-async function moodFor(text) {
+async function moodFor(text, calm = noAds()) {
   const run = asked, live1 = () => run === asked, heard = F.read(text), known = [...heard.moods, ...heard.styles].sort((a, b) => b[1] - a[1]), lead = F.moodOf.get(known[0]?.[0]), quick = heard.words <= 2 && known.length && !(heard.moods.length && heard.styles.length);
   const long = text.length > 30, title = el('h1', { class: heard.care ? 'mid' : long ? 'long' : text.length > 14 ? 'mid' : undefined }, heard.care ? 'Songs to hold on to' : text), say1 = el('p', { class: 'heard', role: 'status' }), acts = el('div', { class: 'two' }), box = el('div', { class: 'moodlist' }), tilt = el('div', { class: 'chips' }), care = el('div');
   const color = () => { if (lead && !now.on) { root.style.setProperty('--mh', lead.h); setHue(lead.h); } }; color();
@@ -590,7 +621,7 @@ async function moodFor(text) {
   const other = () => el('span', { class: 'hearing' }, ['hype', 'happy', 'sad', 'love', 'chill'].map((id) => el('a', { class: 'chip', href: `#mood=${encodeURIComponent(F.moodOf.get(id).name)}` }, F.moodOf.get(id).name)));
   const draw = () => {
     if (!live1()) return; if (!list.length) { say1.replaceChildren(el('span', {}, 'I don’t know that one yet. Say it another way, add how it feels, or tap one of these.'), other()); acts.replaceChildren(); return; }
-    if (guess) say1.replaceChildren(el('span', {}, people > 2 ? 'I don’t know that one as a mood yet. These come from playlists people gave that name. Or tap a mood.' : 'I don’t know that one as a mood yet, so these are songs with those words in the name. Or tap a mood.'), other()); else say1.replaceChildren(known.length ? names() : '', el('span', {}, noAds() ? `${many(list.length, 'song')} without ads, from independent artists.` : `${many(list.length, 'song')}${people > 2 ? `, with help from ${people} playlists people made for this` : ''}.`));
+    if (guess) say1.replaceChildren(el('span', {}, people > 2 ? 'I don’t know that one as a mood yet. These come from playlists people gave that name. Or tap a mood.' : 'I don’t know that one as a mood yet, so these are songs with those words in the name. Or tap a mood.'), other()); else say1.replaceChildren(known.length ? names() : '', el('span', {}, calm ? `${many(list.length, 'song')} without ads, from independent artists. They keep playing with your phone locked.` : `${many(list.length, 'song')}${people > 2 ? `, with help from ${people} playlists people made for this` : ''}.`));
     acts.replaceChildren(el('button', { class: 'btn', onclick: () => { const l = list.filter((t) => !t.none); play(l[0] || list[0], list); } }, icon(PLAY), 'Play'), el('button', { class: 'btn quiet', onclick: () => { const l = mix(list.filter((t) => !t.none)); if (l.length) play(l[0], l); } }, 'Shuffle'), el('button', { class: 'btn quiet', onclick: (e) => { for (const t of list) DB.addSong(me, t); newList(heard.care ? 'Songs to hold on to' : text[0].toUpperCase() + text.slice(1, 60), list.map((t) => t.id)); sort(); e.currentTarget.disabled = true; e.currentTarget.textContent = 'Saved'; toast('Saved. It’s in My music.'); } }, 'Save playlist'));
     box.replaceChildren(grow('', list, 30, (l) => rows(l))); box.querySelector('h2')?.remove();
     const lead1 = list.find((t) => t.art); if (lead1 && live()) field.photo(big(lead1.art));
@@ -598,14 +629,14 @@ async function moodFor(text) {
   const build = async (skip = new Set()) => { const l = (await F.songsFor(heard, { found, lean, skip, avoid: heard.care ? ['sad', 'heartbreak', 'lonely', 'grief', 'emo', 'villain', 'missing'] : [], max: 100 })).map(asTrack); if (!live1()) return; list = l; l.forEach((t) => shownKeys.add(key(t))); draw(); warm(l.filter((t) => !t.sources.length).slice(0, 6), live1); };
   const turn = (id) => async () => { lean = id ? [id] : []; await build(id ? undefined : shownKeys); if (live1()) scrollTo({ top: 0, behavior: 'smooth' }); };
   try {
-    if (noAds()) { wait('Finding songs without ads…'); list = !known.length ? [] : await S.quietMood(F.quietFor(heard), heard.care ? '' : heard.left.slice(0, 2).join(' ')); return draw(); }
+    if (calm) { wait(noAds() ? 'Finding songs without ads…' : 'Finding songs that keep playing…'); list = !known.length ? [] : await S.quietMood(F.quietFor(heard), heard.care ? '' : heard.left.slice(0, 2).join(' ')); return draw(); }
     wait(quick ? 'Getting the songs…' : 'Reading what you wrote…'); await F.load(); if (!live1()) return;
     if (quick) await build(); else setTimeout(() => wait('Looking through playlists people made for this…'), 900);
     const asks = F.questions(text, heard), more = PREVIEW ? null : await within(S.gathered(asks, F.same, F.gist, live1), 11000, null).catch(() => null); if (!live1()) return;
     found = more?.songs || []; people = more?.people || 0; guess = !known.length; if (guess && found.length < 30 && !PREVIEW) { people = 0; found = await S.named(text).catch(() => []); } if (!live1()) return;
     // A quick answer stays as it is. What people's playlists add goes below it.
     if (quick) { const have = new Set(list.map(key)), add = found.filter((t) => !have.has(key(t))).slice(0, 50).map(asTrack); if (add.length) { list = [...list, ...add]; add.forEach((t) => shownKeys.add(key(t))); draw(); } } else await build();
-    if (live1() && list.length) tilt.replaceChildren(...[['hype', 'More hype'], ['chill', 'Calmer'], ['sad', 'Sadder'], ['happy', 'Happier'], ['edits', 'More like an edit']].filter(([id]) => !known.some(([k]) => k === id) && !(heard.care && !['chill', 'happy'].includes(id))).map(([id, n]) => el('button', { class: 'chip', onclick: turn(id) }, n)), el('button', { class: 'chip', onclick: turn(null) }, 'Different songs'));
+    if (live1() && list.length) tilt.replaceChildren(...[['hype', 'More hype'], ['chill', 'Calmer'], ['sad', 'Sadder'], ['happy', 'Happier'], ['edits', 'More like an edit']].filter(([id]) => !known.some(([k]) => k === id) && !(heard.care && !['chill', 'happy'].includes(id))).map(([id, n]) => el('button', { class: 'chip', onclick: turn(id) }, n)), el('button', { class: 'chip', onclick: turn(null) }, 'Different songs'), heard.care || !known.length ? '' : el('a', { class: 'chip', href: `#locked=${encodeURIComponent(text)}` }, icon(LOCK), 'Keeps playing when locked'));
   } catch (e) { if (live1()) say1.textContent = say(e); }
 }
 
@@ -951,16 +982,16 @@ $('#me').onclick = () => { location.hash = '#options'; };
 
 /* ---------- moving around ---------- */
 const nav = () => document.querySelectorAll('nav a').forEach((a) => (a.hash.slice(1) === document.body.dataset.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-const PAGES = { freegal, mood, home, library, connect, radio, favorites, options };
+const PAGES = { locked, freegal, mood, home, library, connect, radio, favorites, options };
 function route() {
-  asked++; const h = location.hash.slice(1), list = /^(genre|pl|mix)-/.test(h), deep = h.match(/^(artist|album)-(\d+)$/), felt = h.startsWith('mood='), [, page, sub] = h.match(/^(add|options)-(\w+)$/) || [], v = page ? (page === 'add' ? 'connect' : 'options') : Object.hasOwn(PAGES, h) ? h : 'home';
-  document.body.dataset.view = felt ? 'mood' : deep ? 'artist' : list ? (h.startsWith('mix-') ? 'mix' : 'library') : v; $('#q').value = ''; nav(); scrollTo(0, 0); document.body.classList.toggle('felt', felt); felt ? moodFor(decodeURIComponent(h.slice(5).replace(/%(?![\da-f]{2})/gi, '%25'))) : deep ? (deep[1] === 'artist' ? artistPage : albumPage)(deep[2]) : list ? playlist(h) : PAGES[v](sub);
+  asked++; const h = location.hash.slice(1), list = /^(genre|pl|mix)-/.test(h), deep = h.match(/^(artist|album)-(\d+)$/), felt = /^(mood|locked)=/.test(h), yr = h.match(/^year=(\d{4})$/), [, page, sub] = h.match(/^(add|options)-(\w+)$/) || [], v = page ? (page === 'add' ? 'connect' : 'options') : Object.hasOwn(PAGES, h) ? h : 'home';
+  document.body.dataset.view = felt ? (h[0] === 'm' ? 'mood' : 'locked') : yr ? 'year' : deep ? 'artist' : list ? (h.startsWith('mix-') ? 'mix' : 'library') : v; $('#q').value = ''; nav(); scrollTo(0, 0); document.body.classList.toggle('felt', felt); felt ? moodFor(decodeURIComponent(h.slice(h.indexOf('=') + 1).replace(/%(?![\da-f]{2})/gi, '%25')), h[0] === 'l' || undefined) : yr ? yearPage(+yr[1]) : deep ? (deep[1] === 'artist' ? artistPage : albumPage)(deep[2]) : list ? playlist(h) : PAGES[v](sub);
 }
 addEventListener('hashchange', route);
 let wasOn = false;
 addEventListener('pagehide', () => DB.flush());
 // A YouTube song stops when people leave the app. It picks up where it was when they come back.
-addEventListener('visibilitychange', () => { if (document.hidden) { DB.flush(); wasOn = now.on && now.src?.type === 'youtube'; } else if (wasOn) { wasOn = false; setTimeout(() => { if (!now.on && now.src?.type === 'youtube') player.play(); }, 500); } });
+addEventListener('visibilitychange', () => { if (document.hidden) { DB.flush(); wasOn = now.on && now.src?.type === 'youtube'; } else if (now.waits) { const t = now.waits; now.waits = null; toast('The next song needs Anywave open. Here it is.'); play(t, now.list); } else if (wasOn) { wasOn = false; setTimeout(() => { if (!now.on && now.src?.type === 'youtube') player.play(); }, 500); } });
 document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('click', () => { if (a.hash === location.hash || (!location.hash && a.hash === '#home')) route(); }));
 // Once the page is up, the song player is fetched, so the first tap can start the music. Radio never needs it.
 const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 900));
