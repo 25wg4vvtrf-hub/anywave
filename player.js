@@ -11,14 +11,6 @@ export function makePlayer(box, on) {
   let slowly; const audio = new Audio(); audio.setAttribute('x-webkit-airplay', 'allow'); audio.hidden = true; document.body.append(audio);
   const tv = (e) => on.tv?.(e.availability === 'available' && !!audio.webkitShowPlaybackTargetPicker); audio.addEventListener('webkitplaybacktargetavailabilitychanged', tv);
 
-  // iPhones close the sound when a song ends with the screen locked, and then the next one stays silent.
-  // So a song never quite ends: it is set to go round, and the next one takes over just before the last moment, or right after the turn.
-  let last = 0;
-  function relay() {
-    const d = audio.duration, t = audio.currentTime, back = last > d - 2 && t < 1.5 && last - t > d / 2; last = t; if (!Number.isFinite(d) || d < 3) return;
-    const next = on.next?.(); if (audio.loop !== !!next) audio.loop = !!next; if (!next) return;
-    if (next === 'again') { if (back) on.again?.(); } else if (back || d - t < 0.3) on.take();
-  }
   const kinds = {
     async audio(src, live, art) {
       box.replaceChildren(art); clearTimeout(slowly);
@@ -29,10 +21,10 @@ export function makePlayer(box, on) {
       const plain = !hls; let rested = false;
       // No sound after a while means the address does not answer.
       const slow = slowly = setTimeout(() => { if (live() && !audio.currentTime && audio.readyState < 3 && !audio.paused) on.fail(); }, 12000);
-      audio.volume = volume / 100; audio.loop = false; last = 0;
+      audio.volume = volume / 100;
       audio.onplay = () => live() && on.state(true); audio.onpause = () => { if (live()) { rested = true; on.state(false); } };
       audio.onended = () => live() && on.end(); audio.onerror = () => live() && on.fail();
-      audio.ontimeupdate = () => { if (!live()) return; on.time(audio.currentTime, audio.duration || 0); if (plain && !src.live) relay(); };
+      audio.ontimeupdate = () => live() && on.time(audio.currentTime, audio.duration || 0);
       // After a pause, live radio is opened afresh: it joins what is on now, and iPhones stay silent otherwise.
       cur = { plain, leave: () => { clearTimeout(slow); if (mine) { const u = mine; setTimeout(() => URL.revokeObjectURL(u), 5000); } }, play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { clearTimeout(slow); hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); if (mine) URL.revokeObjectURL(mine); } };
       cur.play();
