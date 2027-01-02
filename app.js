@@ -540,8 +540,8 @@ async function drawFree() {
   if (!had && hot.length) $('.deckbox')?.replaceWith(deck(cardsFor()));
   const put1 = (box, title, list, tile, link) => { box.hidden = !list.length; if (list.length) box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, title), link), el('div', { class: 'shelf' }, list.map(tile))); };
   const song1 = (l) => (t) => el('button', { class: 'tile', onclick: () => play(t, l) }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, t.artist));
-  const pick = hot.slice(6, 26), acts = low.map((t) => t.who).filter((w) => w.art);
-  put1($('#hot'), 'Big this month', pick, song1(hot), el('a', { href: '#mix-mine' }, 'See all')); put1($('#under'), 'Underground', low.slice(0, 20), song1(low));
+  const pick = hot.slice(6, 26), fresh = low.filter((t) => !pick.some((x) => x.id === t.id)), acts = low.map((t) => t.who).filter((w) => w.art);
+  put1($('#hot'), 'Big this month', pick, song1(hot), el('a', { href: '#mix-mine' }, 'See all')); put1($('#under'), 'Underground', (fresh.length > 7 ? fresh : low).slice(0, 20), song1(fresh.length > 7 ? fresh : low));
   put1($('#meet'), 'New artists', acts.slice(0, 14), (w) => el('a', { class: 'tile person', href: `#by-${w.id}` }, cover({ type: 'artist', name: w.name, art: w.art, looked: true }, 'mid'), el('b', {}, w.name), el('small', {}, fans(w.fans))));
 }
 const start = (id, lead) => { if (noAds()) return startFree(freeIds(id)); const l = moodList(id, true); if (!l?.songs.length) return toast('The music did not load. Check your internet.'); const i = lead ? l.songs.findIndex((t) => t.artist === lead) : -1; if (i > 0) l.songs.unshift(...l.songs.splice(i, 1)); location.hash = `#${id}`; play(l.songs[0], l.songs); };
