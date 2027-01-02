@@ -383,7 +383,7 @@ async function search(text, live) {
   const r = await S.search(text, auth(), keep, (k, l) => {
     got[k] = l;
     if (k === 'songs' && !star) { songs('songs', 'Songs', l); warm(l.slice(0, 8), live); }
-    if (k === 'free') songs('free', noAds() ? 'Free in full, no ads' : 'Free in full on Audius', l.slice(0, 8));
+    if (k === 'free') l = l.filter((t) => !/_.*_|official (music |lyric )?video|\b(edit|bootleg|flip)\b/i.test(t.title)), songs('free', noAds() ? 'Free in full, no ads' : 'Free in full on Audius', l.slice(0, 8));
     if (k === 'shows' && l.length && !noAds()) fill('shows', 'Podcasts', el('div', { class: 'shelf' }, l.map((s) => el('button', { class: 'tile', onclick: () => open(s) }, cover(s), el('b', {}, s.name), el('small', {}, s.by)))));
   });
   if (live() && !PREVIEW && !star) { const l = await within(shows(text), 7000, []).catch(() => []); if (live() && l.length) spots.shows2.replaceChildren(concertShelf(l)); }
@@ -434,7 +434,7 @@ const records = (list) => el('div', { class: 'plists' }, list.map((a) => el('a',
 // Which of these songs play in full, from the artist's own channel. Marks the rows as it finds out.
 function check(name, id, songs, live, note) {
   if (PREVIEW) return;
-  if (noAds()) { S.audius(name).catch(() => []).then((free) => { if (!live()) return; const own = free.filter((t) => plainName(t.artist) === plainName(name)); let n = 0;
+  if (noAds()) { S.audius(name).catch(() => []).then((free) => { if (!live()) return; const own = free.filter((t) => t.sure && plainName(t.artist) === plainName(name)); let n = 0;
     for (const t of songs()) { const m = own.find((x) => plainName(x.title) === plainName(t.title)); if (m) { t.sources = [...m.sources]; n++; } else if (!t.sources?.some((s) => s.full && may(s))) t.none = true; markRow(t); }
     if (note) note.textContent = n ? `${n} of these play in full without ads.` : `Anywave found no copies of ${name}’s songs without ads. Play starts free songs of the same kind.`; }); return; }
   S.stock(name, id, (have, end) => { if (!live()) return; for (const t of songs()) { if (t.sources?.some((s) => s.full)) continue; const l = C.known(t.id)?.sources || have(t); if (l.length) { t.sources = [...l]; t.none = undefined; markRow(t); } else if (end) { t.none = true; markRow(t); } } if (end && note) { const all = songs(), n = all.filter((t) => !t.none).length; note.textContent = n === all.length ? '' : n ? `${n} of these ${all.length} play in full for free.` : 'None of these play in full for free.'; } }, live).catch(() => {});
