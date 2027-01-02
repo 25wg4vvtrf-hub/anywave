@@ -1,4 +1,5 @@
 import { startField } from './field.js';
+import { WORLDS, rgb, ground } from './worlds.js';
 import { makePlayer, readSoundCloud, ytReady } from './player.js';
 import S, { PREVIEW, reportPlay, sortMusic } from './lib/music.js';
 import * as DB from './lib/store.js';
@@ -38,9 +39,15 @@ const root = document.documentElement;
 // The preview page carries its pictures in one file.
 const packed = PREVIEW ? await fetch('data/img.json').then((r) => (r.ok ? r.json() : {})).catch(() => ({})) : {};
 let songHue = 185;
-const setHue = (h) => { songHue = h; const c = me.look.color; root.style.setProperty('--h', c === 'song' ? h : c); field.set({ h: (c === 'song' ? h : +c) / 360 }); };
+const setHue = (h) => { songHue = h; const c = me.look.color, x = c === 'song' ? h : +c; root.style.setProperty('--h', x); field.set({ h: x / 360 }); if (me.look.style === 'live') field.world(world, rgb(WORLDS[world].l, WORLDS[world].c, x), rgb(...WORLDS[world].pop), rgb(...ground(WORLDS[world]))); };
+// Which look this opening wears. The ones worn lately are passed over, so it always looks different from last time.
+let world = 0;
+const live = () => me.look.style === 'live';
+function nextWorld() { const worn = (me.worn || []).filter((i) => i < WORLDS.length), left = WORLDS.map((_, i) => i).filter((i) => !worn.includes(i)), pool = left.length ? left : WORLDS.map((_, i) => i).filter((i) => i !== worn[0]); world = pool[Math.floor(Math.random() * pool.length)]; put({ worn: left.length ? [world, ...worn] : [world, ...worn.slice(0, 2)] }); }
 const drawMe = () => { const pic = me.connected.soundcloud?.pic; $('#me span').textContent = me.name || me.connected.soundcloud?.name || 'Settings'; $('#me img')?.remove(); if (pic && (!PREVIEW || pic.startsWith('img/'))) { const i = el('img', { src: sized(pic, true), alt: '' }); i.onerror = () => i.remove(); $('#me').prepend(i); } };
-function wear(look = me.look) { me.look = look; root.dataset.style = look.style; root.dataset.size = look.size; field.style(look.style); setHue(songHue); drawMe(); document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim(); }
+function wear(look = me.look) { me.look = look; root.dataset.style = look.style; root.dataset.size = look.size; root.classList.toggle('nogl', !!field.off); field.style(look.style);
+  if (look.style === 'live') { if (WORLDS[look.world]) world = look.world; const w = WORLDS[world], s = root.style; root.dataset.world = world; s.setProperty('--bh', w.b); s.setProperty('--hl', w.l); s.setProperty('--hc', w.c); s.setProperty('--pop', `oklch(${w.pop.join(' ')})`); s.setProperty('--lw', `${w.wide}%`); s.setProperty('--lh', w.heavy); s.setProperty('--lt', w.wide < 90 ? '-.005em' : '-.035em'); s.setProperty('--lg', w.wide < 90 ? '.09em' : '0em'); s.setProperty('--ls', `clamp(40px,${w.size},${w.max})`); if (!now.on) songHue = w.h; }
+  setHue(songHue); drawMe(); document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim(); }
 // The app takes its color from the cover that is playing.
 function tint(t) {
   if (!shown(t.art)) return; const i = new Image(); i.crossOrigin = 'anonymous';
@@ -466,10 +473,11 @@ function moodList(id, fresh) {
   if (fresh || !moods.has(id)) moods.set(id, { id, name: k ? k.name : 'My mix', auto: true, mood: true, songs: C.mixOf(k ? k.artists : mineFrom()) });
   return moods.get(id);
 }
-const start = (id) => { const l = moodList(id, true); if (!l?.songs.length) return toast('The music did not load. Check your internet.'); location.hash = `#${id}`; play(l.songs[0], l.songs); };
+// The artist in the picture is the one that plays first.
+const start = (id, lead) => { const l = moodList(id, true); if (!l?.songs.length) return toast('The music did not load. Check your internet.'); const i = lead ? l.songs.findIndex((t) => t.artist === lead) : -1; if (i > 0) l.songs.unshift(...l.songs.splice(i, 1)); location.hash = `#${id}`; play(l.songs[0], l.songs); };
 // An artist who is not in the starter music still joins the mix, once their songs are known.
 const learn = () => Promise.all(people().filter((f) => !C.artistIn(f.name) && !extra.has(f.name.toLowerCase())).slice(0, 12).map(async (f) => { const l = await S.songsBy(f.name).catch(() => []); if (l.length) { extra.set(f.name.toLowerCase(), { name: f.name, art: f.art, tracks: l.slice(0, 10) }); moods.delete('mix-mine'); } }));
-const kindTile = (k, onclick, on) => el('button', { type: 'button', class: 'kind', onclick, 'aria-pressed': on === undefined ? undefined : String(on) }, picture(k.face, k, 'mid'), el('b', {}, k.name), on === undefined ? el('i', { 'aria-hidden': 'true' }, icon(PLAY)) : el('i', { 'aria-hidden': 'true' }, icon('M5 12.500l4.500 4.500L19 7.500')));
+const kindTile = (k, onclick, on) => el('button', { type: 'button', class: 'kind', css: `--k:${Math.round((kinds.indexOf(k) * 137.5 + 340) % 360)}`, onclick, 'aria-pressed': on === undefined ? undefined : String(on) }, picture(k.face, k, 'mid'), el('b', {}, k.name), on === undefined ? el('i', { 'aria-hidden': 'true' }, icon(PLAY)) : el('i', { 'aria-hidden': 'true' }, icon('M5 12.500l4.500 4.500L19 7.500')));
 for (const k of kinds) k.face = (k.artists.find((a) => a.name === k.cover) || k.artists[0]).art;
 async function share() {
   const url = location.origin + location.pathname, d = { title: 'Anywave', text: 'Pick what you like and it plays music. Free, nothing to install.', url };
@@ -496,41 +504,49 @@ function drawNew(again) {
 }
 // The switch itself. What someone saved is hidden while it is on, never removed.
 const adSwitch = () => (NO_ADS === 'hidden' || NO_ADS === 'always' || PREVIEW ? null : el('button', { class: 'adswitch', role: 'switch', 'aria-checked': String(noAds()), onclick: () => { put({ noAds: !noAds() }); player.stop(); Object.assign(now, { on: false, src: null }); if (now.track) { document.body.classList.remove('playing'); $('#stage').hidden = $('#dock').hidden = true; $('#media').replaceChildren(); now.track = null; } if (!noAds()) ytReady().catch(() => {}); route(); toast(noAds() ? 'No ads is on. Only music and radio without ads will play.' : 'No ads is off. Full songs from YouTube are back, and some play an ad.'); } }, el('span', {}, el('b', {}, 'No ads'), el('small', {}, noAds() ? `On. Radio without commercials, and your own music.${loud() ? ` ${many(loud(), 'station')} with commercials hidden.` : ''}` : 'Off. Turn it on to keep every ad out.')), el('i', { 'aria-hidden': 'true' })));
-// The front page is a deck of big cards to swipe through. The background takes on the color and shape of the card in the middle.
+// The front page opens on one big living photo. Swiping, or tapping a face below it, brings the next one.
+const big = (u) => (PREVIEW ? sized(u) : sized(u).replace(/\/500x500-/, '/1000x1000-')), DICE = 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01M15 9h.01M9 15h.01';
 function deck(cards) {
-  const row = el('div', { class: 'deck', role: 'group', 'aria-label': 'Swipe to choose, tap to play' }, cards.map((c) => { const k = el('button', { class: 'play1', onclick: () => c.go(k) }, el('span', { class: 'pics', 'aria-hidden': 'true' }, c.art.slice(0, c.many ? 4 : 1).map((u) => picture(u, { looked: true, kind: 'song' }))), el('span', { class: 'cardtxt' }, el('b', {}, c.title), el('small', {}, c.sub)), el('i', { 'aria-hidden': 'true' }, icon(c.icon || PLAY))); k.hue = c.hue; return k; }));
-  const dots = el('div', { class: 'dots1', 'aria-hidden': 'true' }, cards.map(() => el('i'))), wide = matchMedia('(min-width:1000px)'), mids = (k) => k.offsetLeft - row.offsetLeft + k.offsetWidth / 2;
-  let at = -1, tick = 0;
-  // On a wide screen the row shows several cards, so the lit one travels from the left edge to the right edge as the row moves.
-  const room = () => Math.max(1, row.scrollWidth - row.clientWidth), go = (d) => { const k = row.children[Math.max(0, Math.min(cards.length - 1, at + d))], c = mids(k); row.scrollTo({ left: wide.matches ? (k === row.firstChild ? 0 : k === row.lastChild ? room() : c / (1 + row.clientWidth / room())) : c - row.clientWidth / 2, behavior: 'smooth' }); };
-  const look = () => { tick = 0; const mid = row.scrollLeft + row.clientWidth * (wide.matches ? row.scrollLeft / room() : 0.5), edge = row.scrollLeft < 8 ? 0 : row.scrollLeft + row.clientWidth > row.scrollWidth - 8 ? cards.length - 1 : -1; let n = 0, near = 1e9; [...row.children].forEach((k, i) => { const d = Math.abs(mids(k) - mid); if (d < near) { near = d; n = i; } }); if (edge >= 0) n = edge; if (n === at) return; at = n; [...dots.children].forEach((x, i) => x.classList.toggle('on', i === n)); [...row.children].forEach((x, i) => x.classList.toggle('mid', i === n)); if (!now.on) { setHue(cards[n].hue); field.set({ s: 0.1 + ((n * 0.17) % 0.8), e: 0.35 }); } };
+  const row = el('div', { class: 'deck', role: 'group', 'aria-label': 'Swipe to choose, tap to play' }, cards.map((c) => el('button', { class: 'play1', onclick: (e) => { field.touch(e.clientX, e.clientY); c.go(); } }, el('span', { class: 'pics', 'aria-hidden': 'true' }, live() && !field.off ? null : c.art && picture(c.art, { looked: true, kind: 'song' })), el('span', { class: 'cardtxt' }, el('b', {}, c.title), el('small', {}, c.sub)), el('i', { 'aria-hidden': 'true' }, icon(c.icon || PLAY)))));
+  const faces = el('div', { class: 'faces', role: 'group', 'aria-label': 'Choose what to play' }, cards.map((c, n) => el('button', { 'aria-label': c.title, onclick: () => { const k = row.children[n]; row.scrollTo({ left: k.offsetLeft - row.offsetLeft - (row.clientWidth - k.offsetWidth) / 2, behavior: 'smooth' }); } }, c.art ? picture(c.art, { looked: true, kind: 'song' }, true) : icon(WAVES), c.icon === DICE ? el('i', { 'aria-hidden': 'true' }, icon(DICE)) : null)));
+  let at = -1, tick = 0, wait;
+  const look = () => {
+    tick = 0; const mid = row.scrollLeft + row.clientWidth / 2; let n = 0, near = 1e9; [...row.children].forEach((k, i) => { const d = Math.abs(k.offsetLeft - row.offsetLeft + k.offsetWidth / 2 - mid); if (d < near) { near = d; n = i; } }); if (n === at) return; const first = at < 0; at = n; [...row.children].forEach((x, i) => x.classList.toggle('mid', i === n));
+    [...faces.children].forEach((x, i) => x.setAttribute('aria-pressed', String(i === n))); const f = faces.children[n]; if (!first) faces.scrollTo({ left: f.offsetLeft - faces.offsetLeft - faces.clientWidth / 2 + f.offsetWidth / 2, behavior: 'smooth' });
+    clearTimeout(wait); wait = setTimeout(() => cards[n].art && field.photo(big(cards[n].art)), first ? 0 : 90); if (!now.on) { setHue(live() ? WORLDS[world].h : cards[n].hue); field.set({ s: 0.1 + ((n * 0.17) % 0.8), e: 0.25 }); }
+  };
   row.onscroll = () => { tick ||= requestAnimationFrame(look); }; requestAnimationFrame(look);
-  // With a mouse, a card leans toward the pointer.
-  if (matchMedia('(hover:hover) and (prefers-reduced-motion:no-preference)').matches) for (const k of row.children) { k.onpointermove = (e) => { const b = k.getBoundingClientRect(); k.style.setProperty('--ry', `${((e.clientX - b.left) / b.width - 0.5) * 9}deg`); k.style.setProperty('--rx', `${(0.5 - (e.clientY - b.top) / b.height) * 9}deg`); }; k.onpointerleave = () => { k.style.removeProperty('--rx'); k.style.removeProperty('--ry'); }; }
-  return el('section', { class: 'deckbox' }, row, el('div', { class: 'deckbar' }, el('button', { class: 'icon', 'aria-label': 'Back one card', onclick: () => go(-1) }, icon('M15 5l-7 7 7 7')), dots, el('button', { class: 'icon', 'aria-label': 'Next card', onclick: () => go(1) }, icon('M9 5l7 7-7 7'))));
+  return el('section', { class: 'deckbox' }, row, faces);
 }
+// The same for everyone on one day, and new the next morning.
+const dayOf = () => new Date().toLocaleDateString('en-CA'), daily = (l, salt, n) => l.map((t) => [hash(`${dayOf()}${salt}${t.id || t.name}`), t]).sort((a, b) => a[0] - b[0]).slice(0, n).map((x) => x[1]);
+function todays() { const all = ours().flatMap((k) => k.artists.concat(k.fresh || [])), one = daily(all, 'who', 24).map((a) => daily(a.tracks.slice(0, 5), 'song', 1)[0]).filter((t) => t && shown(t.art)); return [...new Map(one.map((t) => [t.id, t])).values()].slice(0, 12); }
+// Another face for each card every time the app is opened. They stay put while it is open.
+let cast = null;
 function cardsFor() {
-  const of = ours(), ids = of.map((k) => k.id), heads = mineFrom().filter((a) => shown(a.art)).slice(0, 4), hueOf = (x) => Math.round(hash(x) * 360), free = freeFor(...ids), quiet = noAds();
-  const radio = (k, l) => { const f = freeFor(...l); return { title: k, sub: `${f[0].title}. No commercials.`, go: () => play(f[0], f) }; };
-  const mine = { ...(quiet ? radio('My radio', ids) : { title: 'My mix', sub: `${heads.slice(0, 2).map((a) => a.name).join(', ')} and more`, go: () => start('mix-mine') }), art: heads.map((a) => a.art), many: true, hue: 185 };
-  const lucky = { title: 'Surprise me', sub: quiet ? 'A station you have not picked' : 'One tap, a song you may not know', icon: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01M15 9h.01M9 15h.01', art: mix(of.flatMap((k) => k.artists)).slice(0, 1).map((a) => a.art), hue: 300, go: () => { if (quiet) { const l = mix(FREE); return play(l[0], l); } const l = mix(mix(kinds).slice(0, 5).flatMap((k) => mix(k.artists.concat(k.fresh || [])).slice(0, 6).flatMap((a) => mix(a.tracks).slice(0, 1)))); if (l.length) play(l[0], l); } };
-  const more = [...liked(), ...kinds.filter((k) => !liked().includes(k))].slice(0, 5).map((k) => ({ ...(quiet ? radio(k.name, [k.id]) : { title: k.name, sub: k.artists.slice(0, 2).map((a) => a.name).join(', '), go: () => start(`mix-${k.id}`) }), art: [k.face], hue: hueOf(k.name) }));
-  return [heads.length ? mine : null, lucky, ...more, quiet ? null : { title: 'Radio', sub: 'No commercials. Plays on while you use other apps.', art: [free[0].art].filter(Boolean), hue: 40, icon: WAVES, go: () => play(free[0], free) }].filter(Boolean);
+  const of = ours(), ids = of.map((k) => k.id), hueOf = (x) => Math.round(hash(x) * 360), free = freeFor(...ids), quiet = noAds(), h = new Date().getHours(), hello = h < 5 ? 'Hello, night owl' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening', heads = mineFrom().filter((a) => shown(a.art));
+  const key = heads.map((a) => a.name).join(); if (cast?.key !== key) { const was = me.faced || []; cast = { key, used: new Set() }; cast.pick = (l) => { const ok = l.filter((a) => shown(a.art) && !cast.used.has(a.name)), a = mix(ok.filter((x) => !was.includes(x.name)))[0] || mix(ok)[0] || l[0]; if (a) cast.used.add(a.name); return a; }; cast.mine = cast.pick(heads); cast.lucky = cast.pick(of.flatMap((k) => k.artists)); cast.kinds = [...mix(liked()), ...mix(kinds.filter((k) => !liked().includes(k)))].slice(0, 6).map((k) => [k, cast.pick(k.artists.slice(0, 12))]); put({ faced: [...cast.used, ...was].slice(0, 40) }); }
+  const radio = (k, l) => { const f = freeFor(...l); return { title: k, sub: `${f[0].title}. No commercials.`, go: () => play(f[0], f) }; }, song = quiet ? null : todays()[0];
+  const mine = cast.mine && { ...(quiet ? radio('My radio', ids) : { title: 'My mix', sub: `${hello}${me.name ? `, ${me.name}` : ''}. ${cast.mine.name} is up first.`, go: () => start('mix-mine', cast.mine.name) }), art: cast.mine.art, hue: 185 };
+  const day = song && { title: new Date().toLocaleDateString('en', { weekday: 'long' }), sub: `Today’s song: ${song.title}, ${song.artist}`, art: C.artistIn(song.artist)?.art || song.art, hue: 20, go: () => play(song, todays()) };
+  const lucky = { title: 'Surprise me', sub: quiet ? 'A station you have not picked' : 'One tap, a song you may not know', icon: DICE, art: cast.lucky?.art, hue: 300, go: () => { if (quiet) { const l = mix(FREE); return play(l[0], l); } const l = mix(mix(kinds).slice(0, 5).flatMap((k) => mix(k.artists.concat(k.fresh || [])).slice(0, 6).flatMap((a) => mix(a.tracks).slice(0, 1)))); if (l.length) play(l[0], l); } };
+  const more = cast.kinds.map(([k, a]) => ({ ...(quiet ? radio(k.name, [k.id]) : { title: k.name, sub: `${a.name} is up first`, go: () => start(`mix-${k.id}`, a.name) }), art: a.art, hue: hueOf(k.name) }));
+  return [mine, day, lucky, ...more].filter(Boolean);
 }
 // Slide to a year and hear what was big then.
 let year = 0;
 function timeMachine() {
-  const of = ours(), last = new Date().getFullYear() - 1, first = 1960; year ||= 1985;
+  const of = ours(), last = new Date().getFullYear() - 1, first = 1960; year ||= 1964 + Math.floor(Math.random() * 54);
   const big = el('output', { class: 'year' }, String(year)), pics = el('div', { class: 'yearpics', 'aria-hidden': 'true' }), line = el('p', { class: 'note' }), slide = el('input', { type: 'range', min: first, max: last, value: year, 'aria-label': 'Year' }); let list = [], wait;
   const find = () => { list = C.around(of, year); if (list.length < 8) list = [...new Map([...list, ...C.around(kinds, year)].map((t) => [t.id, t])).values()]; pics.replaceChildren(...list.slice(0, 4).map((t) => cover(t, 'mid'))); line.textContent = list.slice(0, 3).map((t) => t.artist).join(', '); };
   const show = () => { year = +slide.value; big.textContent = year; slide.style.setProperty('--v', `${((year - first) / (last - first)) * 100}%`); };
   slide.oninput = () => { show(); clearTimeout(wait); wait = setTimeout(find, 140); }; show(); find();
   return el('section', { class: 'time' }, el('h2', {}, 'Time machine'), el('div', { class: 'timebox' }, el('div', {}, big, line, slide, el('button', { class: 'btn', onclick: () => { if (list.length) play(list[0], list); } }, 'Play this year')), pics));
 }
-// Newer and older hits share one row.
-let era = 'mix-new';
+// Today's songs, newer hits and older hits share one row.
+let era = 'today';
 function hitsRow() {
-  const box = el('section'), draw = () => { const l = moodList(era); box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'Hits for you'), el('a', { href: `#${era}` }, 'See all')), el('div', { class: 'flip', role: 'group', 'aria-label': 'Newer or older hits' }, [['mix-new', 'Newer'], ['mix-old', 'Older']].map(([id, n]) => el('button', { 'aria-pressed': String(era === id), onclick: () => { era = id; draw(); } }, n))), el('div', { class: 'shelf' }, l.songs.slice(0, 12).map((t) => el('button', { class: 'tile', onclick: () => play(t, l.songs) }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, t.year ? `${t.artist}, ${t.year}` : t.artist))))); }; draw(); return box;
+  const box = el('section'), draw = () => { const l = era === 'today' ? { songs: todays() } : moodList(era); box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'Hits for you'), era === 'today' ? el('small', {}, 'New every day') : el('a', { href: `#${era}` }, 'See all')), el('div', { class: 'flip', role: 'group', 'aria-label': 'Which hits' }, [['today', 'Today'], ['mix-new', 'Newer'], ['mix-old', 'Older']].map(([id, n]) => el('button', { 'aria-pressed': String(era === id), onclick: () => { era = id; draw(); } }, n))), el('div', { class: 'shelf' }, l.songs.slice(0, 12).map((t) => el('button', { class: 'tile', onclick: () => play(t, l.songs) }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, t.year ? `${t.artist}, ${t.year}` : t.artist))))); }; draw(); return box;
 }
 async function home() {
   const air = onAir().length ? shelf('My radio stations', onAir(), '#radio') : null, full = kinds.length && !noAds();
@@ -821,11 +837,12 @@ function eraser() { const b = goBtn('Erase my music', async () => { if (!b.datas
 async function takeOver(d) { const from = location.hash.startsWith('#setup=') ? location.hash : ''; Object.assign(me, d, { cameFrom: from }); DB.save(); await DB.flush(); history.replaceState(null, '', location.pathname); location.reload(); }
 
 /* ---------- looks ---------- */
-const STYLES = [['liquid', 'Liquid', 'Dark, with light that moves like the song'], ['dial', 'Dial', 'A lit tuner from a good old radio'], ['daylight', 'Daylight', 'Bright, round and easy to read'], ['dots', 'Dots', 'Black, white and a grid']];
+const STYLES = [['live', 'Live', 'A new look every time you open it'], ['dial', 'Dial', 'A lit tuner from a good old radio'], ['daylight', 'Daylight', 'Bright, round and easy to read'], ['dots', 'Dots', 'Black, white and a grid']];
 function looks(short) {
   const box = el('div'), set = (part) => { const look = { ...me.look, ...part }; wear(look); put({ look }); draw(); };
   const draw = () => box.replaceChildren(
     el('div', { class: 'looks' }, STYLES.map(([id, name, about]) => el('button', { type: 'button', class: 'look', 'aria-pressed': String(me.look.style === id), onclick: () => set({ style: id }) }, el('i', { 'data-l': id, 'aria-hidden': 'true' }, name), el('b', { class: 'sr' }, name), el('small', {}, about)))),
+    live() ? el('div', { class: 'swatches', role: 'group', 'aria-label': 'Which look' }, el('button', { type: 'button', 'aria-pressed': String(!WORLDS[me.look.world]), onclick: () => set({ world: null }) }, 'New every time'), WORLDS.map((w, i) => el('button', { type: 'button', 'aria-pressed': String(me.look.world === i), onclick: () => set({ world: i }) }, w.name))) : '',
     short || me.look.style === 'dial' ? '' : el('div', { class: 'swatches', role: 'group', 'aria-label': 'Color' }, el('button', { type: 'button', 'aria-pressed': String(me.look.color === 'song'), onclick: () => set({ color: 'song' }) }, 'Color follows the song'), [[25, 'Red'], [55, 'Orange'], [95, 'Yellow'], [150, 'Green'], [200, 'Teal'], [255, 'Blue'], [300, 'Purple'], [350, 'Pink']].map(([h, n]) => el('button', { type: 'button', class: 'dot', css: `--c:${h}`, 'aria-label': n, 'aria-pressed': String(me.look.color === String(h)), onclick: () => set({ color: String(h) }) }))),
     el('div', { class: 'swatches', role: 'group', 'aria-label': 'Text size' }, [['normal', 'Normal text'], ['large', 'Large text']].map(([id, n]) => el('button', { type: 'button', 'aria-pressed': String(me.look.size === id), onclick: () => set({ size: id }) }, n))));
   draw(); return box;
@@ -880,6 +897,7 @@ function intro(step = canInstall() && !me.askedApp ? 'app' : 'kinds', only = fal
   sheet(count(2), el('h1', {}, 'Who do you love?'), el('p', {}, 'Tap the faces you like. Then press the big button.'), el('form', { class: 'look-for', onsubmit: (e) => { e.preventDefault(); input.blur(); } }, el('label', {}, 'Someone else?', input)), ideas, grid, bar(go, goBtn('Back', () => intro('kinds', only), true)));
   if (only) go.textContent = 'Done';
 }
+$('#new').onclick = (e) => { const b = e.currentTarget.getBoundingClientRect(); nextWorld(); wear({ ...me.look, world: null }); put({ look: me.look }); field.touch(b.left + b.width / 2, b.bottom); };
 $('#me').onclick = () => { location.hash = '#options'; };
 
 /* ---------- moving around ---------- */
@@ -908,7 +926,7 @@ if (!PREVIEW) {
   const renew = async () => {
     if (!fresh || !free()) return; fresh = false; await DB.flush();
     // The place on the page and a paused song are still there afterwards.
-    try { sessionStorage.place = JSON.stringify({ hash: location.hash, y: scrollY, track: now.track, list: now.list.slice(0, 200), mix: now.mix, at: now.track?.kind === 'station' ? 0 : ($('#scrub').value / 1000) * now.dur, open: $('#stage').classList.contains('open') }); } catch { /* too big or not allowed: it opens at the top */ }
+    try { sessionStorage.place = JSON.stringify({ world, hash: location.hash, y: scrollY, track: now.track, list: now.list.slice(0, 200), mix: now.mix, at: now.track?.kind === 'station' ? 0 : ($('#scrub').value / 1000) * now.dur, open: $('#stage').classList.contains('open') }); } catch { /* too big or not allowed: it opens at the top */ }
     location.reload();
   };
   if (sw) {
@@ -936,7 +954,13 @@ if (set) {
 // Back after an update: the same place, with the paused song waiting.
 let place = null; try { place = JSON.parse(sessionStorage.place || 'null'); delete sessionStorage.place; } catch { /* nothing kept */ }
 const given = location.hash.startsWith('#setup=') ? DB.unpack(await DB.fromLink(location.hash.slice(7))) : null;
+// The look that was the only dark one before is now the one that changes.
+if (!['live', 'dial', 'daylight', 'dots'].includes(me.look.style)) put({ look: { ...me.look, style: 'live', world: null } });
+if (WORLDS[place?.world]) world = place.world; else nextWorld();
 wear();
+// Phones keep an app open in the background for days. Coming back after a while counts as opening it.
+let left = 0;
+addEventListener('visibilitychange', () => { if (document.hidden) { left = Date.now(); return; } if (left && Date.now() - left > 20 * 6e4 && !now.on && live() && !WORLDS[me.look.world]) { nextWorld(); cast = null; year = 0; wear(); if (document.body.dataset.view === 'home' && scrollY < 200) route(); } });
 if (given && !me.onboarded) await takeOver(given);
 else {
   route();
