@@ -501,6 +501,8 @@ function drawLists() {
 }
 // The starter music. kinds: Pop, Country, Kids and so on, each with artists whose full songs play right away.
 const kinds = await C.load().catch(() => []);
+// Once: songs by well-known artists lose Audius copies saved under the old, looser matching. The right ones are found again when played.
+if (!me.rematched) { for (const t of Object.values(me.songs)) if (C.artistIn(t.artist) && t.sources?.some((x) => x.label === 'Audius')) t.sources = t.sources.filter((x) => x.label !== 'Audius'); put({ rematched: true }); }
 const liked = () => me.faves.filter((f) => f.type === 'genre').map((f) => kinds.find((k) => k.name === f.name)).filter(Boolean), people = () => me.faves.filter((f) => f.type === 'artist');
 const moods = new Map(), extra = new Map();
 const mineFrom = () => { const a = people().map((f) => C.artistIn(f.name) || extra.get(f.name.toLowerCase())).filter((x) => x?.tracks.length); return a.length > 2 ? a : [...new Set([...a, ...(liked().length ? liked() : kinds.slice(0, 6)).flatMap((k) => k.artists.slice(0, a.length ? 4 : 8))])]; };
