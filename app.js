@@ -123,7 +123,7 @@ const sort = () => sortMusic(me, (done, total) => { sortNote = done < total ? `S
 /* ---------- playing ---------- */
 const now = { track: null, list: [], src: null, tried: new Set(), on: false, dur: 0, looked: null, counted: false, run: 0, msg: '' };
 const player = makePlayer($('#media'), {
-  state(on) { now.on = on; document.body.classList.toggle('sounding', on); if (on) { const had = now.msg || now.stuck; now.msg = ''; now.stuck = false; if (had) paintMore(); } paintNow(); field.set({ e: on ? 1 : 0.15 }); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; },
+  state(on) { now.on = on; document.body.classList.toggle('sounding', on); if (on && now.at) { const at = now.at; now.at = 0; setTimeout(() => player.seek(at), 300); } if (on) { const had = now.msg || now.stuck; now.msg = ''; now.stuck = false; if (had) paintMore(); } paintNow(); field.set({ e: on ? 1 : 0.15 }); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused'; },
   time(s, d) {
     if (!Number.isFinite(d)) d = 0;
     now.dur = d || now.track?.duration || 0;
@@ -152,7 +152,7 @@ async function play(track, list = [track]) {
   // Live radio only ever leads to live radio. Next and previous never land on a song or a mix from there.
   if (track.kind === 'station') list = list.filter((t) => t.kind === 'station');
   const run = ++now.run;
-  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, back: 0, again: false, stuck: false, msg: '' });
+  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, back: 0, again: false, stuck: false, msg: '', at: now.at && now.track?.id === track.id ? now.at : 0 });
   if (!player.hush()) $('#media').replaceChildren(cover(track));
   if (innerWidth < 1000) $('#stage').classList.add('open');
   const s = hash(track.id);
@@ -774,11 +774,25 @@ document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('cli
 const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 900));
 if (!PREVIEW) {
   idle(() => ytReady().catch(() => {}));
-  // A new version is ready the moment it arrives: the page renews itself, unless someone is in the middle of something.
-  const sw = navigator.serviceWorker, had = sw?.controller, born = Date.now();
+  // New versions arrive by themselves. An open app looks for one every few minutes and each time someone comes back to it.
+  const sw = navigator.serviceWorker, had = sw?.controller; let fresh = false, touched = Date.now();
+  for (const e of ['pointerdown', 'keydown', 'scroll', 'touchmove']) addEventListener(e, () => { touched = Date.now(); }, { passive: true, capture: true });
+  // It is put in place only when nobody would notice: no music playing or starting, nothing open, half typed or being added.
+  const free = () => !now.on && !(now.track && !now.src && !now.stuck) && $('#first').hidden && !$('#pop').open && !['results', 'connect', 'options'].includes(document.body.dataset.view) && !sortNote
+    && !(document.activeElement?.matches('input,textarea') && document.activeElement.type !== 'range') && !$('.foundst')?.childNodes.length && Date.now() - touched > 4000;
+  const renew = async () => {
+    if (!fresh || !free()) return; fresh = false; await DB.flush();
+    // The place on the page and a paused song are still there afterwards.
+    try { sessionStorage.place = JSON.stringify({ hash: location.hash, y: scrollY, track: now.track, list: now.list.slice(0, 200), mix: now.mix, at: now.track?.kind === 'station' ? 0 : ($('#scrub').value / 1000) * now.dur, open: $('#stage').classList.contains('open') }); } catch { /* too big or not allowed: it opens at the top */ }
+    location.reload();
+  };
   if (sw) {
-    sw.addEventListener('controllerchange', async () => { if (!had || Date.now() - born > 12000 || now.track || !$('#first').hidden || $('#pop').open || document.activeElement?.matches('input,textarea')) return; await DB.flush(); location.reload(); });
-    idle(() => sw.register('sw.js').then((g) => addEventListener('visibilitychange', () => { if (!document.hidden) g.update().catch(() => {}); })).catch(() => {}));
+    sw.addEventListener('controllerchange', () => { if (had) { fresh = true; if (Date.now() - performance.timeOrigin < 12000) touched = 0; renew(); } });
+    setInterval(renew, 2000);
+    idle(() => sw.register('sw.js').then((g) => {
+      const look = () => { if (navigator.onLine !== false) g.update().catch(() => {}); };
+      setInterval(look, 5 * 6e4); addEventListener('online', look); addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
+    }).catch(() => {}));
   }
 }
 // The preview page can't reach SoundCloud, so its owner's public likes come with it.
@@ -794,6 +808,8 @@ if (set) {
   const first = !me.onboarded, have = new Set(me.stations.map((t) => t.id)); put({ stations: [...me.stations, ...set.stations.filter((t) => !have.has(t.id))], onboarded: true }); await DB.flush();
   history.replaceState(null, '', `${location.pathname}#home`); setTimeout(() => { toast(`${set.stations.length} radio stations are ready.`); if (first && canInstall()) intro('app'); }, 0);
 }
+// Back after an update: the same place, with the paused song waiting.
+let place = null; try { place = JSON.parse(sessionStorage.place || 'null'); delete sessionStorage.place; } catch { /* nothing kept */ }
 const given = location.hash.startsWith('#setup=') ? DB.unpack(await DB.fromLink(location.hash.slice(7))) : null;
 wear();
 if (given && !me.onboarded) await takeOver(given);
@@ -801,7 +817,15 @@ else {
   route();
   if (given && location.hash === me.cameFrom) history.replaceState(null, '', location.pathname);
   else if (given) { history.replaceState(null, '', location.pathname); pop(el('h2', {}, `Set up for ${given.name}?`), el('p', { class: 'note' }, 'This browser already has music in it. Using this link replaces it.'), el('button', { class: 'btn', onclick: () => takeOver(given) }, `Use ${given.name}’s setup`)); }
-  else if (!PREVIEW && app.inApp() && app.pinSteps() && !me.askedPin) afterInstall(); else if (!me.onboarded) intro(); else if (me.autoplay && !PREVIEW) play(me.autoplay);
+  else if (!PREVIEW && app.inApp() && app.pinSteps() && !me.askedPin) afterInstall(); else if (!me.onboarded) intro(); else if (me.autoplay && !PREVIEW && !place) play(me.autoplay);
+  if (place && place.hash === location.hash) {
+    if (place.track) {
+      Object.assign(now, { track: place.track, list: place.list, mix: place.mix, at: place.at, dur: place.track.duration || 0 }); if (place.mix) now.list.mix = true;
+      document.body.classList.add('playing'); $('#stage').hidden = $('#dock').hidden = false; $('#stage').classList.toggle('open', place.open); $('#stage').toggleAttribute('data-live', place.track.kind === 'station');
+      $('#media').replaceChildren(cover(place.track)); $('#dpic').replaceChildren(cover(place.track, true)); tint(place.track); paintNow(); paintMore();
+    }
+    requestAnimationFrame(() => scrollTo(0, place.y));
+  }
   sort();
   // Stations change their address now and then, so each opening checks them.
   if (me.stations.some((t) => t.uuid)) S.refresh(me.stations).then((l) => { me.stations = me.stations.map((t) => l.find((x) => x.id === t.id) || t); DB.save(); }).catch(() => {});
