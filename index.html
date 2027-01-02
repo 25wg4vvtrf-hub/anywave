@@ -20,6 +20,25 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="preload" href="fonts/anybody.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="config.js">
+<link rel="modulepreload" href="platforms.js">
+<link rel="modulepreload" href="player.js">
+<link rel="modulepreload" href="field.js">
+<link rel="modulepreload" href="lib/catalog.js">
+<link rel="modulepreload" href="lib/files.js">
+<link rel="modulepreload" href="lib/genres.js">
+<link rel="modulepreload" href="lib/google.js">
+<link rel="modulepreload" href="lib/importer.js">
+<link rel="modulepreload" href="lib/install.js">
+<link rel="modulepreload" href="lib/match.js">
+<link rel="modulepreload" href="lib/music.js">
+<link rel="modulepreload" href="lib/net.js">
+<link rel="modulepreload" href="lib/official.js">
+<link rel="modulepreload" href="lib/packs.js">
+<link rel="modulepreload" href="lib/radio.js">
+<link rel="modulepreload" href="lib/sources.js">
+<link rel="modulepreload" href="lib/store.js">
 </head>
 <body>
 <canvas id="field" aria-hidden="true"></canvas>
@@ -62,7 +81,7 @@
 </aside>
 
 <div id="dock" hidden>
-  <button id="open" aria-label="Open player"><span id="dt"></span><span id="da"></span></button>
+  <button id="open" aria-label="Open player"><span id="dpic" aria-hidden="true"></span><span id="dtext"><span id="dt"></span><span id="da"></span></span></button>
   <button id="dplay" class="icon" aria-label="Play"></button>
 </div>
 <div id="first" hidden></div>

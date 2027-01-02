@@ -6,7 +6,9 @@ export const ytReady = () => (ytWait ||= (async () => { if (window.YT?.Player) r
 
 export function makePlayer(box, on) {
   let cur = null, run = 0, volume = 80, yt = null;
-  const audio = new Audio();
+  // Plain sound (radio, free songs) goes on behind other apps and games and with the phone locked, and can go to a TV by AirPlay.
+  const audio = new Audio(); audio.setAttribute('x-webkit-airplay', 'allow'); audio.hidden = true; document.body.append(audio);
+  const tv = (e) => on.tv?.(e.availability === 'available' && !!audio.webkitShowPlaybackTargetPicker); audio.addEventListener('webkitplaybacktargetavailabilitychanged', tv);
 
   const kinds = {
     async audio(src, live, art) {
@@ -14,11 +16,14 @@ export function makePlayer(box, on) {
       // Some stations send their sound in small parts, which most browsers need help with.
       let hls = null;
       if (src.hls && !audio.canPlayType('application/vnd.apple.mpegurl')) { const { default: Hls } = await import('./lib/hls.js'); if (!live()) return; hls = new Hls({ enableWorker: false }); hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && live()) on.fail(); }); hls.loadSource(src.url); hls.attachMedia(audio); } else audio.src = src.url;
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older phones */ }
+      const plain = !hls; let rested = false;
       audio.volume = volume / 100;
-      audio.onplay = () => live() && on.state(true); audio.onpause = () => live() && on.state(false);
+      audio.onplay = () => live() && on.state(true); audio.onpause = () => { if (live()) { rested = true; on.state(false); } };
       audio.onended = () => live() && on.end(); audio.onerror = () => live() && on.fail();
       audio.ontimeupdate = () => live() && on.time(audio.currentTime, audio.duration || 0);
-      cur = { play: () => audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }), pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); } };
+      // After a pause, live radio is opened afresh: it joins what is on now, and iPhones stay silent otherwise.
+      cur = { play: () => { if (src.live && rested && plain) audio.src = src.url; rested = false; return audio.play().catch((e) => { if (live() && e.name === 'NotAllowedError') on.tap(); }); }, pause: () => audio.pause(), seek: (s) => { audio.currentTime = s; }, vol: (v) => { audio.volume = v / 100; }, stop: () => { hls?.destroy(); audio.pause(); audio.removeAttribute('src'); audio.load(); } };
       cur.play();
     },
     // One YouTube player is kept from song to song. Phones let it go on to the next song by itself that way.
@@ -70,6 +75,7 @@ export function makePlayer(box, on) {
     hush() { run++; if (cur?.yt) { cur.pause(); return true; } cur?.stop(); cur = null; return false; },
     play: () => cur?.play(), pause: () => cur?.pause(), seek: (s) => cur?.seek(s),
     volume: (v) => { volume = v; cur?.vol(v); },
+    tv: () => audio.webkitShowPlaybackTargetPicker?.(),
   };
 }
 const frame = (src) => { const f = document.createElement('iframe'); f.src = src; f.allow = 'autoplay; encrypted-media; fullscreen'; f.title = 'Player'; return f; };

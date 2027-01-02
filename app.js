@@ -8,7 +8,7 @@ import { readFiles, readText } from './lib/files.js';
 import { platforms } from './platforms.js';
 import * as C from './lib/catalog.js';
 import * as app from './lib/install.js';
-import { PACKS } from './lib/packs.js';
+import { PACKS, FREE } from './lib/packs.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -56,7 +56,7 @@ const say = (e) => (e.friendly || !/answered|did not answer|fetch|aborted|timeou
 /* ---------- pieces ---------- */
 // Real pictures: the cover it came with, or one looked up by name the first time it is on screen.
 const NOTE = 'M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z', WAVES = 'M12 12h.01M8.500 15.500a5 5 0 0 1 0-7M15.500 8.500a5 5 0 0 1 0 7M5.600 18.400a9 9 0 0 1 0-12.800M18.400 5.600a9 9 0 0 1 0 12.800', FACE = 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20c.8-3.600 3.800-5.500 7.500-5.500s6.700 1.900 7.500 5.500';
-const sized = (u, small) => { if (PREVIEW) return packed[u] ? `data:image/jpeg;base64,${packed[u]}` : u; u = u.replace(/^http:/, 'https:'); return small ? u.replace('-t500x500.', '-t200x200.').replace(/\/500x500-/, '/250x250-').replace(/\/600x600bb/, '/200x200bb') : u; };
+const sized = (u, small) => { if (PREVIEW) return packed[u] ? `data:image/jpeg;base64,${packed[u]}` : u; u = u.replace(/^http:/, 'https:'); return small === 'mid' ? u.replace(/\/500x500-/, '/380x380-').replace(/\/600x600bb/, '/380x380bb') : small ? u.replace('-t500x500.', '-t200x200.').replace(/\/500x500-/, '/250x250-').replace(/\/600x600bb/, '/200x200bb') : u; };
 const shown = (u) => u && (!PREVIEW || u.startsWith('img/'));
 const picture = (src, t, small) => { const i = el('img', { class: 'art', src: sized(src, small), alt: '', loading: 'lazy', decoding: 'async' }); i.onerror = () => i.replaceWith(blank(t, small)); return i; };
 function blank(t, small) {
@@ -71,6 +71,7 @@ const pictures = new Map(), seen = new IntersectionObserver((l) => l.forEach(asy
 }), { rootMargin: '200px' });
 const cover = (t, small) => (shown(t.art) ? picture(t.art, t, small) : blank(t, small));
 const STATION = new Set(['station', 'page', 'mix']);
+const onAir = () => me.stations.filter((t) => t.kind !== 'mix'), mixes = () => me.stations.filter((t) => t.kind === 'mix').map((t) => ({ ...t, artist: 'Song mix' }));
 const isSaved = (t) => (STATION.has(t.kind) ? me.stations.some((x) => x.id === t.id) : !!me.songs[t.id]?.liked);
 function toggleSave(t) {
   const on = !isSaved(t);
@@ -86,7 +87,7 @@ const rows = (list, remove) => el('ul', { class: 'rows' }, list.map((t) => {
     remove ? el('button', { class: 'icon', 'aria-label': `Take ${t.title} out of this playlist`, onclick: () => { remove(t); li.remove(); } }, icon(X)) : null);
   return li;
 }));
-const shelf = (title, list, all) => el('section', {}, heading(title, all), el('div', { class: 'shelf' }, list.map((t) => el('button', { class: 'tile', onclick: () => play(t, list) }, cover(t), el('b', {}, t.title), el('small', {}, t.off ? 'Off the air when last checked' : t.artist)))));
+const shelf = (title, list, all) => el('section', {}, heading(title, all), el('div', { class: 'shelf' }, list.map((t) => el('button', { class: `tile${t.kind === 'station' ? ' live' : ''}`, onclick: () => play(t, list) }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, t.off ? 'Off the air when last checked' : t.artist)))));
 const heading = (title, href) => (href ? el('div', { class: 'head' }, el('h2', {}, title), el('a', { href }, 'See all')) : el('h2', {}, title));
 const view = (...kids) => $('#view').replaceChildren(...kids.flat().filter(Boolean));
 const many = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
@@ -127,12 +128,14 @@ const player = makePlayer($('#media'), {
     if (!Number.isFinite(d)) d = 0;
     now.dur = d || now.track?.duration || 0;
     if (!scrubbing) { $('#scrub').value = now.dur ? (s / now.dur) * 1000 : 0; $('#t0').textContent = clock(s); }
-    $('#scrub').style.setProperty('--v', `${$('#scrub').value / 10}%`); $('#t1').textContent = clock(now.dur);
+    $('#scrub').style.setProperty('--v', `${$('#scrub').value / 10}%`); $('#dock').style.setProperty('--p', now.track?.kind === 'station' ? 0 : $('#scrub').value / 1000); $('#t1').textContent = clock(now.dur);
     // A play counts after 20 seconds, so skipped songs don't look like favourites.
     if (!now.counted && s > 20) { now.counted = true; played(now.track); }
   },
-  end: () => step(1),
+  // A live stream that stops is tried again. It never moves on to something else.
+  end: () => (now.track?.kind === 'station' ? (now.back = (now.back || 0) + 1) < 4 && now.src ? setTimeout(() => now.track?.kind === 'station' && now.src && player.load(now.src, cover(now.track)), now.back > 1 ? 1500 : 0) : nextSource() : step(1)),
   fail: () => nextSource(),
+  tv(ok) { now.tv = ok; if (now.track) paintMore(); },
   tap() { now.on = false; now.msg = 'One more tap: press the big play button.'; paintNow(); paintMore(); },
 });
 
@@ -145,8 +148,10 @@ async function play(track, list = [track]) {
   if (track.kind === 'page') return openPage(track.url);
   if (track.kind === 'mix') return playMix(track);
   if (!list.mix) now.mix = null;
+  // Live radio only ever leads to live radio. Next and previous never land on a song or a mix from there.
+  if (track.kind === 'station') list = list.filter((t) => t.kind === 'station');
   const run = ++now.run;
-  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, msg: '' });
+  Object.assign(now, { track: { ...track, sources: [...(track.sources || [])] }, list, src: null, tried: new Set(), on: false, looked: null, counted: false, moved: false, back: 0, msg: '' });
   if (!player.hush()) $('#media').replaceChildren(cover(track));
   if (innerWidth < 1000) $('#stage').classList.add('open');
   const s = hash(track.id);
@@ -155,6 +160,7 @@ async function play(track, list = [track]) {
   $('#scrub').value = 0; $('#scrub').style.setProperty('--v', '0%'); $('#t0').textContent = '0:00'; $('#t1').textContent = clock(track.duration);
   document.querySelectorAll('.rows li').forEach((li) => li.dataset.id === track.id ? li.setAttribute('aria-current', 'true') : li.removeAttribute('aria-current'));
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist, artwork: shown(track.art) ? [{ src: sized(track.art) }] : [] });
+  $('#dpic').replaceChildren(cover(track, true)); $('#dock').style.setProperty('--p', 0); $('#stage').style.setProperty('--pic', shown(track.art) ? `url("${sized(track.art, true).replace(/["\\\n]/g, '')}")` : 'none');
   paintNow(); paintMore();
   if (PREVIEW) return paintPreview();
   if (!now.track.sources.some((x) => x.full)) await lookEverywhere(run);
@@ -186,6 +192,8 @@ async function lookEverywhere(run) {
     now.looked = r.looked; now.msg = '';
   } catch (e) { if (run === now.run) { now.looked = []; now.msg = e.message; } }
 }
+// Stations without commercials, the ones that fit a kind of music first.
+const freeFor = (...ids) => { const score = (t) => Math.min(...t.kinds.map((k) => { const i = ids.indexOf(k); return i < 0 ? 99 : i + t.kinds.indexOf(k) / 10; })); return [...FREE].sort((a, b) => score(a) - score(b)); };
 const sourceKey = (s) => `${s.type}:${s.id || s.url}`;
 // If one place fails (blocked video, removed track), try the next one without asking.
 async function nextSource() {
@@ -213,29 +221,36 @@ const toggle = () => { if (!now.src) return now.track && play(now.track, now.lis
 
 function paintNow() {
   const t = now.track; if (!t) return;
-  $('#now').replaceChildren(el('b', {}, t.title), el('span', {}, t.artist));
-  $('#dt').textContent = t.title; $('#da').textContent = t.artist;
+  const live = t.kind === 'station';
+  $('#now').replaceChildren(el('b', {}, t.title), el('span', {}, live ? el('em', { class: 'livetag' }, 'Live') : null, t.artist));
+  $('#dt').textContent = t.title; $('#da').textContent = live ? 'Live radio' : t.artist;
   for (const b of [$('#play'), $('#dplay')]) { b.replaceChildren(icon(now.on ? PAUSE : PLAY)); b.setAttribute('aria-label', now.on ? 'Pause' : 'Play'); b.firstChild.style.strokeWidth = now.on ? 4 : 1.7; }
   paintHeart($('#heart'), t);
 }
 function paintMore() {
   const t = now.track, out = [];
   if (now.msg) out.push(el('p', { class: 'note', role: 'status' }, now.msg));
-  if (now.mix) out.push(el('p', { class: 'note' }, `Playing ${now.mix.title}, your station.`), el('div', { class: 'srcs' }, el('button', { onclick: () => { const l = now.list, i = l.findIndex((x) => x.id === t.id); put({ blocked: [...me.blocked, t.id].slice(-2000) }); step(1); if (i >= 0) l.splice(i, 1); } }, 'Don’t play this song again')));
+  if (now.mix) out.push(el('p', { class: 'note' }, `Playing ${now.mix.title}, your mix.`), el('div', { class: 'srcs' }, el('button', { onclick: () => { const l = now.list, i = l.findIndex((x) => x.id === t.id); put({ blocked: [...me.blocked, t.id].slice(-2000) }); step(1); if (i >= 0) l.splice(i, 1); } }, 'Don’t play this song again')));
   if (t.kind === 'station') {
     const on = me.autoplay?.id === t.id;
     out.push(el('button', { class: on ? 'btn quiet' : 'btn', onclick: () => { put({ autoplay: on ? null : t }); if (!on && !isSaved(t)) toggleSave(t); toast(on ? 'Anywave opens quietly again.' : `${t.title} will play when Anywave opens.`); paintMore(); } }, on ? 'Stop playing this on opening' : 'Play this when Anywave opens'));
   }
   if (!STATION.has(t.kind)) out.push(el('div', { class: 'srcs' }, el('button', { onclick: () => addTo(t) }, 'Add to playlist')));
+  if (now.src?.type === 'youtube') {
+    const k = freeFor(C.artistIn(t.artist)?.genre || kinds.find((x) => x.sort === t.genre)?.id)[0];
+    out.push(el('div', { class: 'adnote' }, el('p', {}, 'This song plays from YouTube. It may show an ad, and it stops when you open another app. Radio keeps going.'), k ? el('button', { class: 'btn quiet', onclick: () => play(k, FREE) }, `Play ${k.title} radio`) : null));
+  }
+  if (now.src?.type === 'audio' && now.tv) out.push(el('button', { class: 'btn quiet tv', onclick: () => player.tv() }, icon('M7 17H4V5h16v12h-3M12 14l5 6H7z'), 'Play on the TV'));
+  if (now.src?.type === 'audio' && now.src.full) out.push(el('p', { class: 'note' }, `${t.free ? 'No commercials on this station. ' : ''}You can open another app or a game and this keeps playing.`));
   const settled = now.looked && !t.sources.some((s) => s.full);
   if (settled) {
     out.push(el('p', { class: 'note' }, t.sources.length ? 'This is a 30-second preview. I could not find the whole song to play here.' : 'I could not find this song to play here.'));
     out.push(el('div', { class: 'srcs' }, el('a', { class: 'btn quiet', target: '_blank', rel: 'noopener', href: `https://www.youtube.com/results?${qs({ search_query: `${t.artist} ${t.title}` })}` }, 'Find it on YouTube')));
   }
   for (const l of now.looked || []) if (l.error) out.push(el('p', { class: 'note' }, l.error));
-  if (t.sources.length) out.push(el('h3', {}, 'Playing from'), el('div', { class: 'srcs' }, t.sources.filter((s, i, l) => s.full || i === l.findIndex((x) => !x.full)).slice(0, 8).map((s) => el('button', { 'aria-pressed': String(s === now.src), onclick: () => use(s) }, s.label + (s.full ? '' : ' (30 sec)')))));
+  if (t.sources.length && t.kind !== 'station') out.push(el('h3', {}, 'Playing from'), el('div', { class: 'srcs' }, t.sources.filter((s, i, l) => s.full || i === l.findIndex((x) => !x.full)).slice(0, 8).map((s) => el('button', { 'aria-pressed': String(s === now.src), onclick: () => use(s) }, s.label + (s.full ? '' : ' (30 sec)')))));
   const i = now.list.findIndex((x) => x.id === t.id), up = now.list.slice(i + 1, i + 9);
-  if (up.length) out.push(el('h3', {}, 'Up next'), el('ul', { class: 'rows' }, up.map((x) => el('li', {}, el('button', { class: 'row', onclick: () => play(x, now.list) }, cover(x, true), el('span', {}, el('b', {}, x.title), el('small', {}, x.artist)))))));
+  if (up.length) out.push(el('h3', {}, t.kind === 'station' ? 'Other stations' : 'Up next'), el('ul', { class: 'rows' }, up.map((x) => el('li', {}, el('button', { class: 'row', onclick: () => play(x, now.list) }, cover(x, true), el('span', {}, el('b', {}, x.title), el('small', {}, x.artist)))))));
   $('#more').replaceChildren(...out);
 }
 const listenAt = (t) => { const s = encodeURIComponent(`${t.artist} ${t.title}`), a = (href, n) => el('a', { class: 'btn quiet', target: '_blank', rel: 'noopener', href }, n); return el('div', { class: 'srcs' }, a(`https://www.youtube.com/results?search_query=${s}`, 'YouTube'), a(`https://soundcloud.com/search?q=${s}`, 'SoundCloud'), a(`https://open.spotify.com/search/${s}`, 'Spotify'), a(`https://music.apple.com/us/search?term=${s}`, 'Apple Music')); };
@@ -251,6 +266,13 @@ $('#prev').onclick = () => step(-1); $('#next').onclick = () => step(1);
 $('#heart').onclick = () => now.track && toggleSave(now.track);
 $('#open').onclick = () => { $('#stage').classList.add('open'); $('#fold').focus(); };
 $('#fold').onclick = () => { $('#stage').classList.remove('open'); $('#open').focus(); };
+// On a phone, pull the player down to put it away. While it covers the screen, the background behind it rests.
+new MutationObserver(() => field.rest($('#stage').classList.contains('open') && innerWidth < 1000)).observe($('#stage'), { attributes: true, attributeFilter: ['class'] });
+{ let y0 = null; const st = $('#stage');
+  st.addEventListener('touchstart', (e) => { y0 = innerWidth < 1000 && st.scrollTop <= 0 && e.touches.length === 1 && !e.target.closest('input') ? e.touches[0].clientY : null; }, { passive: true });
+  st.addEventListener('touchmove', (e) => { if (y0 === null) return; const d = e.touches[0].clientY - y0; if (d < -8) { y0 = null; st.style.translate = ''; } else if (d > 8) st.style.translate = `0 ${d - 8}px`; }, { passive: true });
+  const let1 = (e) => { if (y0 === null) return; const d = e.changedTouches[0].clientY - y0; y0 = null; st.style.translate = ''; if (d > 110 && e.type === 'touchend') st.classList.remove('open'); }; st.addEventListener('touchend', let1); st.addEventListener('touchcancel', let1);
+}
 if ('mediaSession' in navigator) for (const [k, f] of [['play', () => player.play()], ['pause', () => player.pause()], ['nexttrack', () => step(1)], ['previoustrack', () => step(-1)]]) navigator.mediaSession.setActionHandler(k, f);
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('#stage').classList.remove('open');
@@ -276,8 +298,11 @@ async function search(text, live) {
   const open = async (s) => { view(el('p', { class: 'note' }, `Opening ${s.name}…`)); try { const list = await S.episodes(s.feed); view(el('section', {}, el('h2', {}, s.name), rows(list))); } catch { toast(`${s.name} does not let other sites read its episodes.`); ask(text); } };
   const part = (t, l) => (l?.length ? el('section', {}, el('h2', {}, t), rows(l)) : null);
   const w = text.toLowerCase().split(/\s+/), mine = Object.values(me.songs).filter((s) => w.every((x) => `${s.title} ${s.artist}`.toLowerCase().includes(x))).slice(0, 5);
-  const out = [part('In your music', mine), part('Songs', r.songs), part('On YouTube', r.videos), part('Free in full on Audius', r.free?.slice(0, 8)), part('Radio stations', waves.slice(0, 6)),
+  const out = [part('In your music', mine), part('Songs', r.songs), part('On YouTube', r.videos), part('Free in full on Audius', r.free?.slice(0, 8)),
     r.shows?.length ? el('section', {}, el('h2', {}, 'Podcasts'), el('div', { class: 'shelf' }, r.shows.map((s) => el('button', { class: 'tile', onclick: () => open(s) }, cover(s), el('b', {}, s.name), el('small', {}, s.by))))) : null].filter(Boolean);
+  // Asking for a station by name or number puts live radio on top, so nobody taps a song by mistake.
+  const air = waves.length ? el('section', {}, el('h2', {}, 'Live radio'), stationRows(waves.slice(0, 6))) : null, wantsRadio = /\b(radio|fm|am|station)\b|^\d{2,4}([.,]\d)?$|^[kw][a-z]{2,3}$/i.test(text) || waves.some((t) => t.title.toLowerCase() === text.toLowerCase());
+  if (air) out[wantsRadio ? 'unshift' : 'push'](air);
   if (PREVIEW) out.unshift(el('section', {}, el('h2', {}, `Find “${text}” on`), listenAt({ title: text, artist: '' })));
   view(out.length ? out : el('p', { class: 'note' }, r.failed.length ? 'The music services did not answer. Check your internet and try again.' : 'Nothing by that name. Try the artist and the song together, or paste a link to it.'));
 }
@@ -309,7 +334,7 @@ $('#q').onpaste = () => setTimeout(() => { if (/^https?:\/\/\S+$/.test($('#q').v
 
 /* ---------- home ---------- */
 const P = new Map(platforms.map((p) => [p.id, p]));
-const faces = (title, list) => el('section', {}, el('h2', {}, title), el('div', { class: 'shelf' }, list.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(a), el('b', {}, a.name)))));
+const faces = (title, list) => el('section', {}, el('h2', {}, title), el('div', { class: 'shelf' }, list.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(a, 'mid'), el('b', {}, a.name)))));
 async function artist(a) {
   asked++; if (location.hash !== '#results') history.pushState(null, '', '#results'); document.body.dataset.view = 'results'; nav(); scrollTo(0, 0);
   const has = () => isFave(a), run = asked, mine = Object.values(me.songs).filter((s) => DB.artistKey(s.artist) === DB.artistKey(a.name)).slice(0, 30);
@@ -347,7 +372,7 @@ function moodList(id, fresh) {
 const start = (id) => { const l = moodList(id, true); if (!l?.songs.length) return toast('The music did not load. Check your internet.'); location.hash = `#${id}`; play(l.songs[0], l.songs); };
 // An artist who is not in the starter music still joins the mix, once their songs are known.
 const learn = () => Promise.all(people().filter((f) => !C.artistIn(f.name) && !extra.has(f.name.toLowerCase())).slice(0, 12).map(async (f) => { const l = await S.songsBy(f.name).catch(() => []); if (l.length) { extra.set(f.name.toLowerCase(), { name: f.name, art: f.art, tracks: l.slice(0, 10) }); moods.delete('mix-mine'); } }));
-const kindTile = (k, onclick, on) => el('button', { type: 'button', class: 'kind', onclick, 'aria-pressed': on === undefined ? undefined : String(on) }, picture(k.face, k), el('b', {}, k.name), on === undefined ? el('i', { 'aria-hidden': 'true' }, icon(PLAY)) : el('i', { 'aria-hidden': 'true' }, icon('M5 12.500l4.500 4.500L19 7.500')));
+const kindTile = (k, onclick, on) => el('button', { type: 'button', class: 'kind', onclick, 'aria-pressed': on === undefined ? undefined : String(on) }, picture(k.face, k, 'mid'), el('b', {}, k.name), on === undefined ? el('i', { 'aria-hidden': 'true' }, icon(PLAY)) : el('i', { 'aria-hidden': 'true' }, icon('M5 12.500l4.500 4.500L19 7.500')));
 for (const k of kinds) k.face = (k.artists.find((a) => a.name === k.cover) || k.artists[0]).art;
 async function share() {
   const url = location.origin + location.pathname, d = { title: 'Anywave', text: 'Pick what you like and it plays music. Free, nothing to install.', url };
@@ -370,16 +395,18 @@ function newArtists(again) {
 }
 function drawNew(again) {
   const l = newArtists(again), box = $('#meet'); if (!box) return; box.hidden = l.length < 2;
-  box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'New artists'), el('button', { class: 'more', onclick: () => drawNew(true) }, 'Show others')), el('div', { class: 'shelf' }, l.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(a), el('b', {}, a.name), el('small', {}, kinds.find((k) => k.id === a.genre)?.name)))));
+  box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'New artists'), el('button', { class: 'more', onclick: () => drawNew(true) }, 'Show others')), el('div', { class: 'shelf' }, l.map((a) => el('button', { class: 'tile person', onclick: () => artist(a) }, cover(a, 'mid'), el('b', {}, a.name), el('small', {}, kinds.find((k) => k.id === a.genre)?.name)))));
 }
-const hitShelf = (l) => (l.songs.length > 3 ? el('section', {}, heading(l.name, `#${l.id}`), el('div', { class: 'shelf' }, l.songs.slice(0, 12).map((t) => el('button', { class: 'tile', onclick: () => play(t, l.songs) }, cover(t), el('b', {}, t.title), el('small', {}, l.id === 'mix-new' && t.year ? `${t.artist}, ${t.year}` : t.artist))))) : null);
+const hitShelf = (l) => (l.songs.length > 3 ? el('section', {}, heading(l.name, `#${l.id}`), el('div', { class: 'shelf' }, l.songs.slice(0, 12).map((t) => el('button', { class: 'tile', onclick: () => play(t, l.songs) }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, l.id === 'mix-new' && t.year ? `${t.artist}, ${t.year}` : t.artist))))) : null);
 async function home() {
   const l = moodList('mix-mine'), heads = mineFrom().filter((a) => shown(a.art)).slice(0, 5), order = [...liked(), ...kinds.filter((k) => !liked().includes(k))], eras = kinds.length ? ['mix-new', 'mix-old'].map((x) => hitShelf(moodList(x))) : [];
   // Few rows, one line each. What is the person's own sits above the suggestions once they have some.
-  const air = me.stations.length ? shelf('My radio stations', me.stations, '#radio') : null, radioFirst = air && !me.faves.length;
+  const air = onAir().length ? shelf('My radio stations', onAir(), '#radio') : null, free = freeFor(...ours().map((k) => k.id))[0], radioFirst = air && !me.faves.length;
   view(radioFirst ? air : null,
     l?.songs.length ? el('button', { class: 'hero', onclick: () => start('mix-mine') }, el('span', { class: 'heads', 'aria-hidden': 'true' }, heads.map((a) => picture(a.art, a))), el('span', { class: 'say' }, el('b', {}, 'Play my music'), el('small', {}, `${heads.slice(0, 3).map((a) => a.name).join(', ')} and more`)), el('i', { 'aria-hidden': 'true' }, icon(PLAY))) : null,
+    el('button', { class: 'noads', onclick: () => play(free, freeFor(...ours().map((k) => k.id))) }, cover(free, true), el('span', {}, el('b', {}, 'Radio with no commercials'), el('small', {}, 'Keeps playing while you use other apps')), el('i', { 'aria-hidden': 'true' }, icon(PLAY))),
     radioFirst ? null : air,
+    mixes().length ? shelf('My song mixes', mixes()) : null,
     el('section', { id: 'lists' }), ...eras,
     eras.some(Boolean) || !l?.songs.length ? null : shelf('Songs you might like', l.songs.slice(0, 12)),
     el('section', { id: 'meet' }),
@@ -389,29 +416,46 @@ async function home() {
 }
 
 /* ---------- radio ---------- */
-async function radio() {
-  const country = (navigator.language.split('-')[1] || '').slice(0, 2), run = asked, box = el('div');
-  const finder = stationFinder(box);
-  view(me.stations.length ? el('section', {}, el('h2', {}, 'Your stations'), rows(me.stations)) : null, el('section', {}, el('h2', {}, 'Find a station'), finder.form, el('div', { class: 'chips' }, ['news', 'talk', 'sports', 'country', 'classic rock', 'oldies', 'gospel', 'hip hop', 'jazz', 'latin', 'classical', 'christian'].map((k) => el('button', { class: 'chip', onclick: () => finder.kind(k, country) }, k[0].toUpperCase() + k.slice(1))), Object.values(PACKS).map((p) => el('button', { class: 'chip', onclick: () => finder.show(p.name, p.stations) }, p.name))), finder.note), box);
-  try { const l = await S.stations({ country }); if (run === asked && !box.childNodes.length) finder.show(country ? 'Popular in your country' : 'Popular stations', l); } catch { if (run === asked) finder.note.textContent = NO_RADIO; }
+// One row per station, with a plain Add button. Tapping the row plays it first, so people can check it is the right one.
+const stationRows = (list) => el('ul', { class: 'rows stations' }, list.map((t) => {
+  const add = el('button', { class: 'add', onclick: () => { toggleSave(t); paint(); toast(isSaved(t) ? `${t.title} is in your stations.` : `${t.title} removed.`); drawMine(); } }), paint = () => { const on = isSaved(t); add.textContent = on ? 'Added' : 'Add'; add.setAttribute('aria-pressed', String(on)); add.setAttribute('aria-label', `${on ? 'Remove' : 'Add'} ${t.title}`); }; paint();
+  return el('li', { 'data-id': t.id, 'aria-current': now.track?.id === t.id && 'true' }, el('button', { class: 'row', onclick: () => play(t, list) }, cover(t, true), el('span', {}, el('b', {}, t.title), el('small', {}, t.kind === 'page' ? 'Opens its own player' : t.artist))), add);
+}));
+let editing = false;
+function drawMine() {
+  const box = $('#mine'); if (!box) return; const l = onAir(); box.hidden = !l.length || !!$('.foundst')?.childNodes.length; if (!l.length) { editing = false; return; }
+  box.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'My stations'), el('button', { class: 'more', onclick: () => { editing = !editing; drawMine(); } }, editing ? 'Done' : 'Remove some')),
+    el('div', { class: 'dials' }, l.map((t) => el('button', { class: 'dial1', 'aria-label': editing ? `Remove ${t.title}` : `Play ${t.title}`, onclick: () => { if (editing) { toggleSave(t); drawMine(); } else play(t, l); } }, cover(t, 'mid'), el('b', {}, t.title), el('small', {}, t.off ? 'Off the air when last checked' : t.artist), editing ? el('i', {}, icon(X)) : null))));
+}
+const KINDS = ['hip hop', 'country', 'oldies', 'classic rock', 'pop', 'gospel', 'latin', 'jazz', 'news', 'talk', 'sports', 'classical', 'christian'];
+function radio() {
+  editing = false; const country = (navigator.language.split('-')[1] || '').slice(0, 2), box = el('div', { class: 'foundst' }), finder = stationFinder(box, country), ids = ours().map((k) => k.id), home = el('div');
+  const back = () => { finder.clear(); home.hidden = false; drawMine(); }; finder.onshow = (on) => { home.hidden = on; $('#mine').hidden = on || !onAir().length; };
+  home.append(shelf('No commercials', freeFor(...ids)), ...Object.values(PACKS).map((p) => shelf(p.name, p.stations)));
+  view(el('section', { class: 'addst' }, el('h2', {}, 'Add a station'), finder.form, el('div', { class: 'chips line1' }, navigator.geolocation && !PREVIEW ? el('button', { class: 'chip near', onclick: finder.near }, icon('M12 21s-7-6-7-11.500a7 7 0 0 1 14 0C19 15 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z'), 'Near me') : null, KINDS.map((k) => el('button', { class: 'chip', onclick: () => finder.kind(k) }, k[0].toUpperCase() + k.slice(1)))), finder.note), box, el('section', { id: 'mine' }), home);
+  drawMine(); finder.back = back;
 }
 const NO_RADIO = 'The station list did not answer. Try again in a moment.';
-function stationFinder(box, max = 40) {
-  const input = el('input', { placeholder: 'Station name, call letters or a link', 'aria-label': 'Station name, call letters or a link' }), note = el('p', { class: 'note', role: 'status' });
-  const show = (title, list) => { note.textContent = ''; box.replaceChildren(el('section', {}, el('h2', {}, title), list.length ? rows(list.slice(0, max)) : el('p', { class: 'note' }, 'No station by that name. Try the call letters, the city, or a shorter name.'))); };
-  const run = async (title, q) => { note.textContent = 'Searching stations…'; try { show(title, await S.stations(q)); } catch { note.textContent = NO_RADIO; } };
+function stationFinder(box, country = '', max = 30) {
+  const input = el('input', { type: 'search', placeholder: 'Name or number', 'aria-label': 'Station name, number or a link', autocomplete: 'off', enterkeyhint: 'search' }), note = el('p', { class: 'note', role: 'status' }), me1 = { form: null, note, onshow() {}, back() {} };
+  let turn = 0, wait;
+  const show = (title, list, none) => { note.textContent = ''; me1.onshow(true); box.replaceChildren(el('section', {}, el('div', { class: 'head' }, el('h2', {}, title), el('button', { class: 'more', onclick: () => { input.value = ''; me1.back(); } }, 'Close')), list.length ? stationRows(list.slice(0, max)) : el('p', { class: 'note' }, none || 'No station by that name. Try the number, the city, or a shorter name.'))); };
+  const run = async (title, q, none) => { const n = ++turn; note.textContent = 'Looking…'; try { const l = await S.stations({ near: country, ...q }); if (n === turn) show(title, l, none); } catch { if (n === turn) note.textContent = NO_RADIO; } };
   const go = async (e) => {
-    e.preventDefault(); const v = input.value.trim(); if (!v) return input.focus();
-    if (!LINK.test(v)) return run(`Stations called “${v}”`, { q: v });
-    const url = /^https?:/i.test(v) ? v : `https://${v}`, host = new URL(url).hostname.replace(/^www\./, '');
-    if (!PREVIEW) { const r = await S.resolve(url).catch(() => null); if (r?.station) { show('Your station', [r.track]); note.textContent = 'Press the heart to keep it.'; return play(r.track); } }
+    e?.preventDefault(); clearTimeout(wait); const v = input.value.trim(); if (!v) return me1.back();
+    if (!LINK.test(v)) return run(`“${v}”`, { q: v });
+    const n = ++turn, url = /^https?:/i.test(v) ? v : `https://${v}`, host = new URL(url).hostname.replace(/^www\./, '');
+    note.textContent = 'Opening the link…';
+    if (!PREVIEW) { const r = await S.resolve(url).catch(() => null); if (n !== turn) return; if (r?.station) return show('Your station', [r.track]); }
     // Station pages can't be read from a browser, but their name is often in the address.
     const name = host.split('.').slice(0, -1).pop().replace(/[-_]/g, ' ').replace(/radio$|fm$/i, (x) => ` ${x}`).trim(), t = { id: `page|${url}`, kind: 'page', title: host, artist: 'Opens its own player', url: url.replace(/^http:/, 'https:'), sources: [] };
-    note.textContent = 'Looking for that station…'; const l = await S.stations({ q: name }).catch(() => []);
-    show(l.length ? 'Is it one of these?' : 'Keep it as a button', l.slice(0, 8)); if (!l.length) box.replaceChildren();
-    box.append(el('section', {}, el('p', { class: 'note' }, 'This link opens the station’s own page. You can keep it with your stations as a button.'), el('button', { class: 'btn quiet', onclick: () => { if (!isSaved(t)) toggleSave(t); toast('Kept with your stations.'); } }, `Keep ${host}`)));
+    const l = await S.stations({ q: name, near: country }).catch(() => []); if (n !== turn) return;
+    show(l.length ? 'Is it one of these?' : 'Keep it as a button', [...l.slice(0, 8), t]);
   };
-  return { form: el('form', { onsubmit: go }, el('div', { class: 'field' }, input, el('button', { class: 'btn' }, 'Find'))), note, show, kind: (k, country) => run(k[0].toUpperCase() + k.slice(1), { tag: k, country }) };
+  // Results come up while typing.
+  input.oninput = () => { clearTimeout(wait); const v = input.value.trim(); if (!v) { turn++; note.textContent = ''; return me1.back(); } if (v.length > 1 && !LINK.test(v)) wait = setTimeout(go, 350); };
+  const near = () => { note.textContent = 'Your phone or computer may ask to share where you are. It is only used to find stations close by.'; navigator.geolocation.getCurrentPosition((p) => run('Near you', { lat: p.coords.latitude, lon: p.coords.longitude }, 'No stations came up near you. Try the name or number.'), () => { note.textContent = 'I could not see where you are. Type a name, a number or your city instead.'; }, { timeout: 12000, maximumAge: 36e5 }); };
+  return Object.assign(me1, { form: el('form', { onsubmit: go }, el('div', { class: 'field pill' }, input, el('button', { class: 'btn' }, 'Find'))), show, near, clear: () => { turn++; note.textContent = ''; box.replaceChildren(); }, kind: (k) => run(k[0].toUpperCase() + k.slice(1), { tag: k, country }) });
 }
 
 /* ---------- library ---------- */
@@ -553,11 +597,11 @@ function guide(p, next, pick) {
       btn.disabled = true; note.className = 'note'; const { made, missed } = await makeStations(list, (i) => { note.textContent = `Making stations: ${i} of ${list.length}…`; });
       for (const r of made) { if (!isSaved(r.track)) toggleSave(r.track); if (r.fave && !isFave(r.fave)) flipFave(r.fave); }
       if (made.length) { me.connected.pandora = { stations: (me.connected.pandora?.stations || 0) + made.length, at: Date.now() }; DB.save(); }
-      if (!missed.length) return finish(`${many(made.length, 'station')} made. Find ${made.length === 1 ? 'it' : 'them'} under Your stations.`);
+      if (!missed.length) return finish(`${many(made.length, 'station')} made. Find ${made.length === 1 ? 'it' : 'them'} on your front page, under My song mixes.`);
       btn.disabled = false; names.value = missed.join('\n'); note.className = 'note bad'; note.textContent = `${made.length ? `Made ${many(made.length, 'station')}. ` : ''}I could not make ${missed.join(', ')}. Try just the artist’s name.`;
     } }, names, el('div', { class: 'go' }, btn), note));
   }
-  function radioStep() { const out = el('div'), f = stationFinder(out, 8); show(el('p', { class: 'big' }, 'Which station do you listen to?'), f.form, f.note, out, el('p', { class: 'note' }, 'Press the heart on a station to keep it on your front page.'), el('div', { class: 'go' }, next())); }
+  function radioStep() { const out = el('div'), f = stationFinder(out, (navigator.language.split('-')[1] || '').slice(0, 2), 8); show(el('p', { class: 'big' }, 'Which station do you listen to?'), f.form, f.note, out, el('p', { class: 'note' }, 'Press Add on a station to keep it on your front page.'), el('div', { class: 'go' }, next())); }
   function listStep() {
     const area = el('textarea', { placeholder: 'Dreams by Fleetwood Mac\nJolene by Dolly Parton', 'aria-label': 'Your songs, one on each line', spellcheck: 'false' }), note = el('p', { class: 'note', role: 'status' });
     const go = (e) => { e.preventDefault(); if (!area.value.trim()) return area.focus(); const r = readText(area.value); if (!r.songs.length) { note.className = 'note bad'; note.textContent = 'I could not find songs in that. Write one on each line, like: Jolene by Dolly Parton.'; return; } finish(`${keepSongs(p, r)} came in.`); };
@@ -699,10 +743,22 @@ function route() {
   document.body.dataset.view = list ? (h.startsWith('mix-') ? 'mix' : 'library') : v; $('#q').value = ''; nav(); scrollTo(0, 0); list ? playlist(h) : PAGES[v](sub);
 }
 addEventListener('hashchange', route);
-addEventListener('pagehide', () => DB.flush()); addEventListener('visibilitychange', () => { if (document.hidden) DB.flush(); });
+let wasOn = false;
+addEventListener('pagehide', () => DB.flush());
+// A YouTube song stops when people leave the app. It picks up where it was when they come back.
+addEventListener('visibilitychange', () => { if (document.hidden) { DB.flush(); wasOn = now.on && now.src?.type === 'youtube'; } else if (wasOn) { wasOn = false; setTimeout(() => { if (!now.on && now.src?.type === 'youtube') player.play(); }, 500); } });
 document.querySelectorAll('a[href^="#"]').forEach((a) => a.addEventListener('click', () => { if (a.hash === location.hash || (!location.hash && a.hash === '#home')) route(); }));
-// The player is fetched early, so the first tap can start the music.
-if (!PREVIEW) { ytReady().catch(() => {}); navigator.serviceWorker?.register('sw.js').catch(() => {}); }
+// Once the page is up, the song player is fetched, so the first tap can start the music. Radio never needs it.
+const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 2500 }) : setTimeout(f, 900));
+if (!PREVIEW) {
+  idle(() => ytReady().catch(() => {}));
+  // A new version is ready the moment it arrives: the page renews itself, unless someone is in the middle of something.
+  const sw = navigator.serviceWorker, had = sw?.controller, born = Date.now();
+  if (sw) {
+    sw.addEventListener('controllerchange', async () => { if (!had || Date.now() - born > 12000 || now.track || !$('#first').hidden || $('#pop').open || document.activeElement?.matches('input,textarea')) return; await DB.flush(); location.reload(); });
+    idle(() => sw.register('sw.js').then((g) => addEventListener('visibilitychange', () => { if (!document.hidden) g.update().catch(() => {}); })).catch(() => {}));
+  }
+}
 // The preview page can't reach SoundCloud, so its owner's public likes come with it.
 const gift = PREVIEW && await fetch('data/me.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (gift && me.gift !== gift.at) { DB.bringIn(me, 'soundcloud', { songs: gift.songs, about: gift.about }); for (const l of gift.lists || []) DB.bringList(me, 'soundcloud', l); me.gift = gift.at; me.onboarded = true; DB.save(); }

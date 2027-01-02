@@ -28,9 +28,10 @@ export function startField(canvas) {
   const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'low-power' });
   const aim = { s: 0.31, e: 0, h: 0.48 }, now = { ...aim };
   let mode = 0;
-  const api = { style: (n) => { mode = Math.max(0, ['liquid', 'dial', 'daylight', 'dots'].indexOf(n)); if (still) draw(); }, set: (v) => { Object.assign(aim, v); if (still) { Object.assign(now, aim); draw(); } } };
+  let resting = false;
+  const api = { rest: (v) => { resting = v; }, style: (n) => { mode = Math.max(0, ['liquid', 'dial', 'daylight', 'dots'].indexOf(n)); if (still) draw(); }, set: (v) => { Object.assign(aim, v); if (still) { Object.assign(now, aim); draw(); } } };
   const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  if (!gl) return { set() {}, style() {} };
+  if (!gl) return { set() {}, style() {}, rest() {} };
   const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(x)); return x; };
   const pr = gl.createProgram();
   gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}'));
@@ -44,7 +45,7 @@ export function startField(canvas) {
   function draw() { gl.uniform2f(U.r, canvas.width, canvas.height); gl.uniform1f(U.t, clock); gl.uniform1f(U.k0, mode); for (const n of ['s', 'e', 'h']) gl.uniform1f(U[n], now[n]); gl.drawArrays(gl.TRIANGLES, 0, 3); }
   function tick(ms) {
     requestAnimationFrame(tick);
-    if (document.hidden || scrollY > innerHeight || ms - last < 30) return;
+    if (document.hidden || resting || scrollY > canvas.clientHeight || ms - last < 30) return;
     const dt = Math.min(0.1, (ms - last) / 1000); last = ms;
     for (const n in now) now[n] += (aim[n] - now[n]) * Math.min(1, dt * 1.6);
     clock += dt * (0.35 + now.e * 1.5); draw();
